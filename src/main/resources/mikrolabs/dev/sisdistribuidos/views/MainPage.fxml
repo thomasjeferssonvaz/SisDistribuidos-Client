@@ -4,7 +4,7 @@
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 
-<AnchorPane prefHeight="680.0" prefWidth="1080.0" styleClass="main-background"
+<AnchorPane prefHeight="720.0" prefWidth="1140.0" styleClass="main-background"
             xmlns="http://javafx.com/javafx/17.0.12" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="mikrolabs.dev.sisdistribuidos.controllers.MainPageController">
 
@@ -16,10 +16,10 @@
                 AnchorPane.rightAnchor="0.0" />
 
     <!-- Conteúdo Principal -->
-    <VBox spacing="12.0" AnchorPane.bottomAnchor="44.0" AnchorPane.leftAnchor="0.0"
+    <VBox spacing="10.0" AnchorPane.bottomAnchor="44.0" AnchorPane.leftAnchor="0.0"
           AnchorPane.rightAnchor="0.0" AnchorPane.topAnchor="56.0">
         <padding>
-            <Insets bottom="14.0" left="20.0" right="20.0" top="14.0" />
+            <Insets bottom="12.0" left="20.0" right="20.0" top="12.0" />
         </padding>
 
         <!-- Barra de Contexto e Abas de Navegação -->
@@ -44,29 +44,47 @@
             </HBox>
         </HBox>
 
-        <!-- ==================== PAINEL 1: MAPA VISUAL DE VAGAS ==================== -->
-        <VBox fx:id="vagasPane" spacing="12.0" VBox.vgrow="ALWAYS">
+        <!-- ==================== PAINEL 1: MAPA VISUAL DE VAGAS & FLUXOS EP3 ==================== -->
+        <VBox fx:id="vagasPane" spacing="10.0" VBox.vgrow="ALWAYS">
 
-            <!-- Barra de Localização por Placa -->
+            <!-- Barra de Operações de Entrada/Saída e Localização por Placa -->
             <HBox alignment="CENTER_LEFT" spacing="10.0" styleClass="surface-card-compact">
-                <Label styleClass="section-header-label" text="Localizar Veículo no Pátio" />
-                <TextField fx:id="findVehiclePlateField" onAction="#localizarVeiculo" prefWidth="180.0"
-                           promptText="Placa (ex.: ABC1234)" />
+                <Label styleClass="section-header-label" text="Localizar Placa" />
+                <TextField fx:id="findVehiclePlateField" onAction="#localizarVeiculo" prefWidth="150.0"
+                           promptText="Ex.: ABC1D23" />
                 <Button fx:id="findVehicleBtn" mnemonicParsing="false" onAction="#localizarVeiculo"
-                        styleClass="primary-button" text="Buscar Vaga" />
-                <Separator orientation="VERTICAL" />
+                        styleClass="secondary-button" text="Buscar Vaga" />
                 <Label fx:id="findVehicleResultLabel" styleClass="status-output-label"
-                       text="Informe a placa para localizar o andar e destacar a vaga no mapa."
-                       wrapText="true" HBox.hgrow="ALWAYS" />
+                       text="Informe a placa para consultar andar, vaga, ticket e horário de entrada."
+                       wrapText="true" HBox.hgrow="ALWAYS" maxWidth="Infinity" />
+                <Separator orientation="VERTICAL" />
+                <Button fx:id="openEnterVehicleModalBtn" mnemonicParsing="false" onAction="#abrirModalRegistrarEntrada"
+                        styleClass="primary-button" text="+ Registrar Entrada" />
+                <Button fx:id="openExitVehicleModalBtn" mnemonicParsing="false" onAction="#abrirModalRegistrarSaida"
+                        styleClass="danger-button" text="Liberar Vaga (Saída)" />
             </HBox>
 
-            <!-- Mapa Visual do Pátio (Cards por Andar, sem tabelas) -->
-            <VBox spacing="12.0" styleClass="surface-card" VBox.vgrow="ALWAYS">
+            <!-- Resumo de Disponibilidade por Andar (getavailability) -->
+            <VBox spacing="8.0" styleClass="surface-card-compact">
+                <HBox alignment="CENTER_LEFT" spacing="10.0">
+                    <Label styleClass="section-header-label" text="Disponibilidade de Vagas por Andar" />
+                    <Label fx:id="availabilitySummaryLabel" styleClass="card-subtitle"
+                           text="Consulte o total de vagas disponíveis por andar no servidor." />
+                    <Region HBox.hgrow="ALWAYS" />
+                    <Button fx:id="checkAvailabilityBtn" mnemonicParsing="false" onAction="#consultarDisponibilidade"
+                            styleClass="secondary-button" text="Verificar Disponibilidade" />
+                </HBox>
+                <FlowPane fx:id="availabilityFlowPane" hgap="10.0" vgap="8.0" />
+            </VBox>
+
+            <!-- Mapa Visual do Pátio (Cards por Andar) -->
+            <VBox spacing="10.0" styleClass="surface-card" VBox.vgrow="ALWAYS">
                 <HBox alignment="CENTER_LEFT" spacing="8.0">
                     <VBox spacing="2.0">
-                        <Label styleClass="section-header-label" text="Pátio de Vagas (clique em uma vaga para ajustar)" />
+                        <Label fx:id="patioHeaderLabel" styleClass="section-header-label"
+                               text="Pátio de Vagas" />
                         <Label fx:id="vagasFilterSubtitleLabel" styleClass="card-subtitle"
-                               text="Exibindo todas as vagas do estacionamento (incluindo fora de serviço e terceiros)" />
+                               text="Exibindo todas as vagas do estacionamento" />
                     </VBox>
                     <Region HBox.hgrow="ALWAYS" />
                     <ToggleButton fx:id="toggleAllExceptOthersBtn" mnemonicParsing="false" selected="true"
@@ -76,7 +94,7 @@
                                   onAction="#alternarFiltroOcupadasOutros" styleClass="filter-toggle-button"
                                   text="Ocupadas por outros" />
                     <Button fx:id="refreshVagasBtn" mnemonicParsing="false" onAction="#carregarVagas"
-                            styleClass="secondary-button" text="Atualizar Vagas" />
+                            styleClass="secondary-button" text="Atualizar Pátio" />
                     <Button fx:id="openCreateVagaModalBtn" mnemonicParsing="false" onAction="#abrirModalCriarVaga"
                             styleClass="primary-button" text="+ Nova Vaga" />
                 </HBox>
@@ -100,11 +118,11 @@
             <HBox alignment="CENTER_LEFT" spacing="10.0" styleClass="surface-card-compact">
                 <Label styleClass="section-header-label" text="Consultar Veículo por Placa" />
                 <TextField fx:id="searchVehiclePlateField" onAction="#consultarVeiculoPorPlaca" prefWidth="200.0"
-                           promptText="Digite a placa (ex.: ABC1234)" />
+                           promptText="Digite a placa (ex.: ABC1D23)" />
                 <Button fx:id="searchVehicleBtn" mnemonicParsing="false" onAction="#consultarVeiculoPorPlaca"
                         styleClass="secondary-button" text="Abrir Ficha da Placa" />
                 <Region HBox.hgrow="ALWAYS" />
-                <Button fx:id="refreshVehiclesBtn" mnemonicParsing="false" onAction="#carregarMeusVeiculos"
+                <Button fx:id="refreshVehiclesBtn" mnemonicParsing="false" onAction="#carregarVeiculos"
                         styleClass="secondary-button" text="Recarregar Veículos" />
                 <Button fx:id="openCreateVehicleModalBtn" mnemonicParsing="false" onAction="#abrirModalCriarVeiculo"
                         styleClass="primary-button" text="+ Cadastrar Veículo" />
@@ -114,7 +132,7 @@
             <VBox spacing="12.0" styleClass="surface-card" VBox.vgrow="ALWAYS">
                 <VBox spacing="2.0">
                     <Label fx:id="vehiclesGalleryTitleLabel" styleClass="section-header-label"
-                           text="Garagem de Veículos (clique em um veículo para editar ou excluir)" />
+                           text="Garagem de Veículos" />
                     <Label fx:id="vehiclesGallerySubtitleLabel" styleClass="card-subtitle"
                            text="Seus veículos cadastrados aparecem abaixo em formato de cartões." />
                 </VBox>
@@ -131,24 +149,41 @@
             </VBox>
         </VBox>
 
-        <!-- ==================== PAINEL 3: GESTÃO DE USUÁRIOS (ADMIN) ==================== -->
+        <!-- ==================== PAINEL 3: GESTÃO DE USUÁRIOS (ADMIN — readusers) ==================== -->
         <VBox fx:id="usersAdminPane" managed="false" spacing="12.0" visible="false" VBox.vgrow="ALWAYS">
 
-            <!-- Barra de Pesquisa de Usuário e Botão de Novo Cadastro -->
+            <!-- Barra de Pesquisa de Usuário, Recarregar Lista e Novo Cadastro -->
             <HBox alignment="CENTER_LEFT" spacing="10.0" styleClass="surface-card-compact">
-                <Label styleClass="section-header-label" text="Pesquisar Conta por Username" />
-                <TextField fx:id="targetSearchUsernameField" onAction="#buscarUsuarioAlvo" prefWidth="240.0"
-                           promptText="Digite o username (ex.: joao.silva)" />
+                <Label styleClass="section-header-label" text="Pesquisar por Username" />
+                <TextField fx:id="targetSearchUsernameField" onAction="#buscarUsuarioAlvo" prefWidth="220.0"
+                           promptText="Digite o username (ex.: maria)" />
                 <Button fx:id="searchTargetUserBtn" mnemonicParsing="false" onAction="#buscarUsuarioAlvo"
-                        styleClass="secondary-button" text="Pesquisar Usuário" />
+                        styleClass="secondary-button" text="Pesquisar Conta" />
                 <Region HBox.hgrow="ALWAYS" />
+                <Button fx:id="refreshUsersAdminBtn" mnemonicParsing="false" onAction="#carregarListaUsuariosAdmin"
+                        styleClass="secondary-button" text="Atualizar Lista" />
                 <Button fx:id="openCreateUserModalBtn" mnemonicParsing="false" onAction="#abrirModalCriarUsuarioAdmin"
                         styleClass="primary-button" text="+ Novo Usuário / Admin" />
             </HBox>
 
-            <!-- Área Visual do Usuário Consultado -->
-            <VBox alignment="TOP_CENTER" spacing="14.0" styleClass="surface-card" VBox.vgrow="ALWAYS">
-                <VBox fx:id="userAdminResultContainer" alignment="CENTER" spacing="14.0" VBox.vgrow="ALWAYS" />
+            <!-- Galeria de Usuários Cadastrados (readusers) -->
+            <VBox spacing="12.0" styleClass="surface-card" VBox.vgrow="ALWAYS">
+                <VBox spacing="2.0">
+                    <Label styleClass="section-header-label"
+                           text="Contas Cadastradas no Sistema (clique em um cartão para gerenciar)" />
+                    <Label fx:id="usersAdminSubtitleLabel" styleClass="card-subtitle"
+                           text="Lista carregada do servidor via readusers. Senhas nunca são expostas." />
+                </VBox>
+
+                <ScrollPane fitToWidth="true" hbarPolicy="NEVER" styleClass="transparent-scroll" VBox.vgrow="ALWAYS">
+                    <content>
+                        <FlowPane fx:id="usersAdminFlowPane" hgap="14.0" vgap="14.0">
+                            <padding>
+                                <Insets bottom="8.0" right="4.0" top="4.0" />
+                            </padding>
+                        </FlowPane>
+                    </content>
+                </ScrollPane>
             </VBox>
         </VBox>
     </VBox>

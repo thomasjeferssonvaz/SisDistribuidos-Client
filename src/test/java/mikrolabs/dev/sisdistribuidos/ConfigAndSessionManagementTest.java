@@ -63,12 +63,17 @@ class ConfigAndSessionManagementTest {
 
     @Test
     void testSessionUtilsDistinguishesExpiredSessionFromPermissionErrors() {
-        // True session expiration (401 "Sessão expirada ou encerrada.") -> true
+        // True session expiration (401 "Sessão expirada ou encerrada." & EP3 spreadsheet variants) -> true
         assertTrue(SessionUtils.isExpiredSession(Response.error(401, "Sessão expirada ou encerrada.")));
         assertTrue(SessionUtils.isExpiredSession(Response.error(401, "Sessao encerrada pelo servidor")));
+        assertTrue(SessionUtils.isExpiredSession(Response.error(401, "Sessão inválida ou expirada. Faça login novamente.")));
+        assertTrue(SessionUtils.isExpiredSession(Response.error(401, "Token inválido ou expirado. Faça login novamente.")));
+        assertTrue(SessionUtils.isExpiredSession(Response.error(401, "Token não informado. Faça login novamente.")));
 
         // 401 permission errors MUST NOT be treated as expired session (user stays logged in!)
         assertFalse(SessionUtils.isExpiredSession(Response.error(401, "Operação não autorizada.")));
+        assertFalse(SessionUtils.isExpiredSession(Response.error(401, "Operação permitida apenas para administradores.")));
+        assertFalse(SessionUtils.isExpiredSession(Response.error(401, "Operação permitida apenas para usuários.")));
         assertFalse(SessionUtils.isExpiredSession(Response.error(
                 401,
                 "Operação não autorizada. Apenas usuários com perfil user podem gerenciar seus veículos."

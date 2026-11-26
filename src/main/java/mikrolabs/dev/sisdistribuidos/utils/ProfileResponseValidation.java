@@ -1,7 +1,11 @@
 package mikrolabs.dev.sisdistribuidos.utils;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public final class ProfileResponseValidation {
     private ProfileResponseValidation() {}
@@ -10,6 +14,28 @@ public final class ProfileResponseValidation {
         public ProfileData(String name, String username) {
             this(name, username, null);
         }
+    }
+
+    public static List<ProfileData> readUsersList(JsonElement data) {
+        if (data == null || !data.isJsonArray()) {
+            throw new IllegalArgumentException("Resposta de usuários inválida: esperado array JSON.");
+        }
+        JsonArray array = data.getAsJsonArray();
+        List<ProfileData> users = new ArrayList<>(array.size());
+        for (JsonElement element : array) {
+            if (element == null || !element.isJsonObject()) {
+                throw new IllegalArgumentException("Item de usuário inválido.");
+            }
+            JsonObject obj = element.getAsJsonObject();
+            String name = readText(obj.get("name"));
+            String username = readText(obj.get("username"));
+            String role = readRole(obj.get("role"));
+            if (username == null || name == null) {
+                throw new IllegalArgumentException("Usuário retornado sem nome ou username válido.");
+            }
+            users.add(new ProfileData(name, username, role != null ? role : "user"));
+        }
+        return users;
     }
 
     public static ProfileData readData(JsonElement data) {

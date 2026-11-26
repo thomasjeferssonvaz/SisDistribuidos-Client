@@ -29,6 +29,12 @@ public record Vehicle(
         return new Request("getvehicles", data);
     }
 
+    public static Request readVehiclesRequest(String token) {
+        JsonObject data = new JsonObject();
+        data.addProperty("token", token);
+        return new Request("readvehicles", data);
+    }
+
     public static Request getVehicleRequest(String token, String licensePlate) {
         JsonObject data = new JsonObject();
         data.addProperty("token", token);

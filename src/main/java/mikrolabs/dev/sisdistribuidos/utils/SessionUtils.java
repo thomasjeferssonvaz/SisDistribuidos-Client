@@ -25,7 +25,25 @@ public final class SessionUtils {
                 .toLowerCase(Locale.ROOT)
                 .replaceAll("[^a-z0-9]+", " ")
                 .strip();
-        return message.contains("sessao expirada") || message.contains("sessao encerrada");
+
+        if (message.contains("apenas para administradores")
+                || message.contains("apenas administradores")
+                || message.contains("apenas para usuarios")
+                || message.contains("apenas usuarios")
+                || message.contains("credenciais incorretas")
+                || message.contains("usuario ou senhas invalidos")
+                || message.contains("senha atual incorreta")
+                || message.contains("senha incorreta")) {
+            return false;
+        }
+
+        return message.contains("sessao expirada")
+                || message.contains("sessao encerrada")
+                || message.contains("sessao invalida")
+                || message.contains("token invalido")
+                || message.contains("token expirado")
+                || message.contains("token nao informado")
+                || message.contains("faca login novamente");
     }
 
     public static boolean handleExpiredSession(Stage source, Response response) {

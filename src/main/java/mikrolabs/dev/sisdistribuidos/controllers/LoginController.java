@@ -118,6 +118,9 @@ public class LoginController extends BaseController {
                     } catch (IllegalArgumentException e) {
                         tokenError = e;
                     }
+                    if (tokenError == null && (fetchedRole == null || fetchedRole.isBlank())) {
+                        fetchedRole = "admin".equalsIgnoreCase(username) ? "admin" : "user";
+                    }
                 }
 
                 final String finalToken = extractedToken;

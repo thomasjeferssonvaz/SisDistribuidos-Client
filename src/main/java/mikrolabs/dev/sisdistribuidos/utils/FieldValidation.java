@@ -44,6 +44,16 @@ public final class FieldValidation {
         return Integer.parseInt(value.trim());
     }
 
+    public static Integer parseDurationMinutes(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            int minutes = Integer.parseInt(value.trim());
+            return minutes > 0 ? minutes : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     public static boolean validVagaStatus(String value) {
         return "disponivel".equals(value)
                 || "ocupada".equals(value)

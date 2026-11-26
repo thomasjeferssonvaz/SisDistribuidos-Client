@@ -17,6 +17,8 @@ import javafx.scene.control.PasswordField;
 import javafx.scene.control.Separator;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.AnchorPane;
@@ -30,6 +32,7 @@ import javafx.stage.Stage;
 import mikrolabs.dev.sisdistribuidos.ClientApplication;
 import mikrolabs.dev.sisdistribuidos.DTOs.Request;
 import mikrolabs.dev.sisdistribuidos.DTOs.Response;
+import mikrolabs.dev.sisdistribuidos.DTOs.Ticket;
 import mikrolabs.dev.sisdistribuidos.DTOs.User;
 import mikrolabs.dev.sisdistribuidos.DTOs.Vaga;
 import mikrolabs.dev.sisdistribuidos.DTOs.Vehicle;
@@ -40,6 +43,7 @@ import mikrolabs.dev.sisdistribuidos.utils.FieldValidation;
 import mikrolabs.dev.sisdistribuidos.utils.NavigationUtils;
 import mikrolabs.dev.sisdistribuidos.utils.ProfileResponseValidation;
 import mikrolabs.dev.sisdistribuidos.utils.SessionUtils;
+import mikrolabs.dev.sisdistribuidos.utils.TicketResponseValidation;
 import mikrolabs.dev.sisdistribuidos.utils.Toast;
 import mikrolabs.dev.sisdistribuidos.utils.VagaResponseValidation;
 import mikrolabs.dev.sisdistribuidos.utils.VehicleResponseValidation;
@@ -49,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
@@ -79,13 +84,25 @@ public class MainPageController extends BaseController {
     @FXML
     public VBox usersAdminPane;
 
-    // ==================== ABA 1: MAPA VISUAL DE VAGAS ====================
+    // ==================== ABA 1: MAPA VISUAL DE VAGAS & EP3 ====================
     @FXML
     public TextField findVehiclePlateField;
     @FXML
     public Button findVehicleBtn;
     @FXML
     public Label findVehicleResultLabel;
+    @FXML
+    public Button openEnterVehicleModalBtn;
+    @FXML
+    public Button openExitVehicleModalBtn;
+    @FXML
+    public Label availabilitySummaryLabel;
+    @FXML
+    public Button checkAvailabilityBtn;
+    @FXML
+    public FlowPane availabilityFlowPane;
+    @FXML
+    public Label patioHeaderLabel;
     @FXML
     public Label vagasFilterSubtitleLabel;
     @FXML
@@ -121,16 +138,21 @@ public class MainPageController extends BaseController {
     @FXML
     public Button searchTargetUserBtn;
     @FXML
+    public Button refreshUsersAdminBtn;
+    @FXML
     public Button openCreateUserModalBtn;
     @FXML
-    public VBox userAdminResultContainer;
+    public Label usersAdminSubtitleLabel;
+    @FXML
+    public FlowPane usersAdminFlowPane;
 
     private final List<Vaga> allVagasList = new ArrayList<>();
     private final ObservableList<Vaga> vagasList = FXCollections.observableArrayList();
+    private final ObservableList<Vaga.FloorAvailability> availabilityList = FXCollections.observableArrayList();
     private final ObservableList<Vehicle> vehiclesList = FXCollections.observableArrayList();
+    private final ObservableList<ProfileResponseValidation.ProfileData> adminUsersList = FXCollections.observableArrayList();
 
     private String highlightedSpotName = null;
-    private ProfileResponseValidation.ProfileData loadedTargetUser = null;
 
     @Override
     public void initialize(URL location, ResourceBundle resources) {
@@ -145,9 +167,10 @@ public class MainPageController extends BaseController {
 
         applyRoleVisibility();
         showVagasTab();
+        renderAvailabilityCards();
         aplicarFiltroVagas();
         renderVehiclesVisualGrid();
-        renderUserAdminResultCard();
+        renderUsersAdminGrid();
 
         Platform.runLater(() -> {
             setupKeyboardShortcuts();
@@ -158,17 +181,22 @@ public class MainPageController extends BaseController {
     private void carregarDadosIniciais() {
         String token = ConfigManager.getToken();
         String username = ConfigManager.getUsername();
-        if (!ConfigManager.hasSession(token, username) || ConfigManager.getRole() == null) {
+        if (!ConfigManager.hasSession(token, username)) {
+            return;
+        }
+        if (ConfigManager.getRole() == null) {
+            sincronizarPerfil();
             return;
         }
         if (ConfigManager.isUser()) {
-            carregarMeusVeiculosSilenciosoEAtualizarVagas();
+            carregarVeiculosSilenciosoEAtualizarPatio();
         } else {
             carregarVagas();
+            consultarDisponibilidadeSilencioso();
         }
     }
 
-    private void carregarMeusVeiculosSilenciosoEAtualizarVagas() {
+    private void carregarVeiculosSilenciosoEAtualizarPatio() {
         String token = ConfigManager.getToken();
         if (token == null || token.isBlank()) return;
         new Thread(() -> {
@@ -184,7 +212,10 @@ public class MainPageController extends BaseController {
                 }
             } catch (Exception ignored) {
             } finally {
-                Platform.runLater(this::carregarVagas);
+                Platform.runLater(() -> {
+                    carregarVagas();
+                    consultarDisponibilidadeSilencioso();
+                });
             }
         }).start();
     }
@@ -215,6 +246,10 @@ public class MainPageController extends BaseController {
                         abrirModalCriarVaga();
                         event.consume();
                         return;
+                    } else if (vagasPane.isVisible() && ConfigManager.isUser()) {
+                        abrirModalRegistrarEntrada();
+                        event.consume();
+                        return;
                     } else if (vehiclesPane != null && vehiclesPane.isVisible() && ConfigManager.isUser()) {
                         abrirModalCriarVeiculo();
                         event.consume();
@@ -229,9 +264,13 @@ public class MainPageController extends BaseController {
             if (event.getCode() == KeyCode.F5 || (event.isControlDown() && event.getCode() == KeyCode.R)) {
                 if (vagasPane.isVisible()) {
                     carregarVagas();
+                    consultarDisponibilidadeSilencioso();
                     event.consume();
-                } else if (vehiclesPane != null && vehiclesPane.isVisible() && ConfigManager.isUser()) {
-                    carregarMeusVeiculos();
+                } else if (vehiclesPane != null && vehiclesPane.isVisible()) {
+                    carregarVeiculos();
+                    event.consume();
+                } else if (usersAdminPane != null && usersAdminPane.isVisible() && ConfigManager.isAdmin()) {
+                    carregarListaUsuariosAdmin();
                     event.consume();
                 }
                 return;
@@ -264,7 +303,7 @@ public class MainPageController extends BaseController {
             sessionUserLabel.setText(username != null ? username : "—");
         }
         if (sessionRoleBadge != null) {
-            sessionRoleBadge.setText(role != null ? role.toUpperCase() : "SINCRONIZAR");
+            sessionRoleBadge.setText(role != null ? role.toUpperCase(Locale.ROOT) : "SINCRONIZAR");
         }
 
         if (tabUsersAdminBtn != null) {
@@ -275,9 +314,22 @@ public class MainPageController extends BaseController {
             openCreateVagaModalBtn.setVisible(isAdmin);
             openCreateVagaModalBtn.setManaged(isAdmin);
         }
+        if (openEnterVehicleModalBtn != null) {
+            openEnterVehicleModalBtn.setVisible(isUser);
+            openEnterVehicleModalBtn.setManaged(isUser);
+        }
+        if (openExitVehicleModalBtn != null) {
+            openExitVehicleModalBtn.setVisible(isUser || isAdmin);
+            openExitVehicleModalBtn.setManaged(isUser || isAdmin);
+        }
+        if (patioHeaderLabel != null) {
+            patioHeaderLabel.setText(isAdmin
+                    ? "Pátio de Vagas (clique em uma vaga para editar ou liberar saída)"
+                    : "Pátio de Vagas (clique para registrar entrada ou saída do seu veículo)");
+        }
         if (refreshVehiclesBtn != null) {
-            refreshVehiclesBtn.setVisible(isUser);
-            refreshVehiclesBtn.setManaged(isUser);
+            refreshVehiclesBtn.setVisible(isUser || isAdmin);
+            refreshVehiclesBtn.setManaged(isUser || isAdmin);
         }
         if (openCreateVehicleModalBtn != null) {
             openCreateVehicleModalBtn.setVisible(isUser);
@@ -285,11 +337,11 @@ public class MainPageController extends BaseController {
         }
         if (vehiclesGalleryTitleLabel != null && vehiclesGallerySubtitleLabel != null) {
             if (isAdmin) {
-                vehiclesGalleryTitleLabel.setText("Consulta Administrativa de Veículos");
-                vehiclesGallerySubtitleLabel.setText("Digite qualquer placa no campo acima e clique em 'Abrir Ficha da Placa' para consultar ou excluir.");
+                vehiclesGalleryTitleLabel.setText("Frota Cadastrada no Sistema (Modo Administrador)");
+                vehiclesGallerySubtitleLabel.setText("Todos os veículos cadastrados pelos usuários (via readvehicles). Clique em um cartão para consultar, liberar vaga ou excluir.");
             } else {
-                vehiclesGalleryTitleLabel.setText("Minha Garagem de Veículos (clique em um cartão para ajustar)");
-                vehiclesGallerySubtitleLabel.setText("Clique em qualquer veículo abaixo para alterar dados ou remover, ou use '+ Cadastrar Veículo'.");
+                vehiclesGalleryTitleLabel.setText("Minha Garagem de Veículos (clique em um cartão para gerenciar)");
+                vehiclesGallerySubtitleLabel.setText("Clique em qualquer veículo abaixo para estacionar, retirar, editar dados ou remover.");
             }
         }
     }
@@ -302,8 +354,8 @@ public class MainPageController extends BaseController {
     @FXML
     public void showVehiclesTab() {
         setVisiblePane(vehiclesPane, tabVehiclesBtn);
-        if (ConfigManager.isUser() && vehiclesList.isEmpty()) {
-            carregarMeusVeiculos();
+        if (vehiclesList.isEmpty()) {
+            carregarVeiculos();
         } else {
             renderVehiclesVisualGrid();
         }
@@ -319,6 +371,11 @@ public class MainPageController extends BaseController {
             return;
         }
         setVisiblePane(usersAdminPane, tabUsersAdminBtn);
+        if (adminUsersList.isEmpty()) {
+            carregarListaUsuariosAdmin();
+        } else {
+            renderUsersAdminGrid();
+        }
     }
 
     private void setVisiblePane(VBox activePane, Button activeTabBtn) {
@@ -362,11 +419,14 @@ public class MainPageController extends BaseController {
                     if (stage == null || !stage.isShowing() || SessionUtils.handleExpiredSession(stage, response)) {
                         return;
                     }
-                    if (response.statusCode() == 200 && profileData != null) {
-                        ConfigManager.saveRole(profileData.role());
+                    if (response.statusCode() == 200) {
+                        String effectiveRole = (profileData != null && profileData.role() != null)
+                                ? profileData.role()
+                                : ("admin".equalsIgnoreCase(username) ? "admin" : "user");
+                        ConfigManager.saveRole(effectiveRole);
                         applyRoleVisibility();
                         carregarDadosIniciais();
-                        Toast.show(stage, "Sessão sincronizada (" + (profileData.role() != null ? profileData.role() : "user") + ").", Toast.Type.SUCCESS);
+                        Toast.show(stage, "Sessão sincronizada (" + effectiveRole + ").", Toast.Type.SUCCESS);
                     } else {
                         Toast.show(stage, response.message(), Toast.Type.ERROR);
                     }
@@ -383,6 +443,125 @@ public class MainPageController extends BaseController {
                 });
             }
         }).start();
+    }
+
+    // ==================== EP3: DISPONIBILIDADE POR ANDAR (getavailability) ====================
+    @FXML
+    public void consultarDisponibilidade() {
+        executarConsultaDisponibilidade(true);
+    }
+
+    private void consultarDisponibilidadeSilencioso() {
+        executarConsultaDisponibilidade(false);
+    }
+
+    private void executarConsultaDisponibilidade(boolean showToastOnSuccess) {
+        Stage stage = getMainStage();
+        String token = ConfigManager.getToken();
+        String username = ConfigManager.getUsername();
+        if (!SessionUtils.ensureSession(stage, token, username)) return;
+
+        setButtonBusy(checkAvailabilityBtn, true);
+        new Thread(() -> {
+            try {
+                Response response = SocketManager.sendRequest(Vaga.getAvailabilityRequest(token));
+
+                Platform.runLater(() -> {
+                    setButtonBusy(checkAvailabilityBtn, false);
+                    if (stage == null || !stage.isShowing() || SessionUtils.handleExpiredSession(stage, response)) {
+                        return;
+                    }
+                    if (response.statusCode() != 200) {
+                        if (showToastOnSuccess) {
+                            Toast.show(stage, response.message(), Toast.Type.ERROR);
+                        }
+                        return;
+                    }
+                    try {
+                        List<Vaga.FloorAvailability> parsed = VagaResponseValidation.readAvailability(response.data());
+                        availabilityList.setAll(parsed);
+                        renderAvailabilityCards();
+                        if (showToastOnSuccess) {
+                            Toast.show(stage, response.message(), Toast.Type.SUCCESS);
+                        }
+                    } catch (IllegalArgumentException e) {
+                        if (showToastOnSuccess) {
+                            Toast.show(stage, e.getMessage(), Toast.Type.ERROR);
+                        }
+                    }
+                });
+            } catch (ServerConnectionError e) {
+                Platform.runLater(() -> {
+                    setButtonBusy(checkAvailabilityBtn, false);
+                    if (showToastOnSuccess && stage != null) {
+                        Toast.show(stage, e.getMessage(), Toast.Type.ERROR);
+                    }
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> {
+                    setButtonBusy(checkAvailabilityBtn, false);
+                    if (showToastOnSuccess && stage != null) {
+                        Toast.show(stage, "Erro inesperado ao verificar disponibilidade.", Toast.Type.ERROR);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void renderAvailabilityCards() {
+        if (availabilityFlowPane == null) return;
+        availabilityFlowPane.getChildren().clear();
+
+        if (availabilityList.isEmpty()) {
+            if (availabilitySummaryLabel != null) {
+                availabilitySummaryLabel.setText("Nenhuma vaga cadastrada ou disponibilidade ainda não consultada.");
+            }
+            Label emptyChip = new Label("Sem andares com vagas registradas no momento.");
+            emptyChip.getStyleClass().add("card-subtitle");
+            availabilityFlowPane.getChildren().add(emptyChip);
+            return;
+        }
+
+        int totalFree = availabilityList.stream().mapToInt(f -> Math.max(0, f.availableSpots())).sum();
+        int totalCap = availabilityList.stream().mapToInt(f -> Math.max(0, f.totalSpots())).sum();
+        if (availabilitySummaryLabel != null) {
+            availabilitySummaryLabel.setText(String.format(
+                    "Total livre no estacionamento: %d de %d vagas (%d %s)",
+                    totalFree,
+                    totalCap,
+                    availabilityList.size(),
+                    availabilityList.size() == 1 ? "andar" : "andares"
+            ));
+        }
+
+        List<Vaga.FloorAvailability> sorted = new ArrayList<>(availabilityList);
+        sorted.sort(Comparator.comparingInt(Vaga.FloorAvailability::floor));
+
+        for (Vaga.FloorAvailability item : sorted) {
+            int safeAvail = Math.max(0, item.availableSpots());
+            int safeTotal = Math.max(0, item.totalSpots());
+            int safeElec = Math.max(0, item.availableEletrico());
+            int safeComb = Math.max(0, item.availableCombustao());
+
+            HBox card = new HBox(10);
+            card.setAlignment(Pos.CENTER_LEFT);
+            card.getStyleClass().add("availability-floor-card");
+
+            Label floorBadge = new Label("Andar " + item.floor());
+            floorBadge.getStyleClass().add("floor-badge");
+
+            Label freeBadge = new Label(safeAvail + "/" + safeTotal + " livres");
+            freeBadge.getStyleClass().add(safeAvail > 0 ? "spot-status-pill-available" : "spot-status-pill-out");
+
+            Label elecPill = new Label("⚡ " + safeElec);
+            elecPill.getStyleClass().add("type-pill-eletrico");
+
+            Label combPill = new Label("⛽ " + safeComb);
+            combPill.getStyleClass().add("type-pill-combustao");
+
+            card.getChildren().addAll(floorBadge, freeBadge, elecPill, combPill);
+            availabilityFlowPane.getChildren().add(card);
+        }
     }
 
     // ==================== MAPA VISUAL DE VAGAS & FILTROS ====================
@@ -413,6 +592,7 @@ public class MainPageController extends BaseController {
                         allVagasList.addAll(vagas);
                         aplicarFiltroVagas();
                         renderVehiclesVisualGrid();
+                        consultarDisponibilidadeSilencioso();
                     } catch (IllegalArgumentException e) {
                         Toast.show(stage, e.getMessage(), Toast.Type.ERROR);
                     }
@@ -437,11 +617,11 @@ public class MainPageController extends BaseController {
         aplicarFiltroVagas();
         Stage stage = getMainStage();
         if (stage != null) {
-            if (active) {
-                Toast.show(stage, "Filtro ativo: exibindo também vagas fora de serviço.", Toast.Type.INFO);
-            } else {
-                Toast.show(stage, "Vagas fora de serviço ocultadas do mapa.", Toast.Type.INFO);
-            }
+            Toast.show(
+                    stage,
+                    active ? "Filtro ativo: exibindo também vagas fora de serviço." : "Vagas fora de serviço ocultadas do mapa.",
+                    Toast.Type.INFO
+            );
         }
     }
 
@@ -451,11 +631,11 @@ public class MainPageController extends BaseController {
         aplicarFiltroVagas();
         Stage stage = getMainStage();
         if (stage != null) {
-            if (active) {
-                Toast.show(stage, "Vagas ocupadas por outros usuários liberadas no mapa.", Toast.Type.INFO);
-            } else {
-                Toast.show(stage, "Vagas ocupadas por outros usuários ocultadas.", Toast.Type.INFO);
-            }
+            Toast.show(
+                    stage,
+                    active ? "Vagas ocupadas por outros usuários liberadas no mapa." : "Vagas ocupadas por outros usuários ocultadas.",
+                    Toast.Type.INFO
+            );
         }
     }
 
@@ -480,16 +660,18 @@ public class MainPageController extends BaseController {
         if (vaga == null || vaga.status() == null) return false;
         return switch (vaga.status()) {
             case "disponivel" -> true;
-            case "ocupada" -> isUserOwnPlate(vaga.licensePlate()) || showOtherUsersSpots;
+            case "ocupada" -> ConfigManager.isAdmin() || isUserOwnPlate(vaga.licensePlate()) || showOtherUsersSpots;
             default -> showAllExceptOthers;
         };
     }
 
     private boolean isThirdPartyOccupiedSpot(Vaga vaga) {
+        if (ConfigManager.isAdmin()) return false;
         return vaga != null && "ocupada".equals(vaga.status()) && !isUserOwnPlate(vaga.licensePlate());
     }
 
     private boolean isUserOwnPlate(String licensePlate) {
+        if (ConfigManager.isAdmin()) return false;
         if (licensePlate == null || licensePlate.isBlank()) return false;
         String normalized = licensePlate.trim();
         for (Vehicle v : vehiclesList) {
@@ -533,7 +715,7 @@ public class MainPageController extends BaseController {
             emptyBox.setPadding(new Insets(40, 20, 40, 20));
             Label emptyTitle = new Label("Nenhuma vaga para exibir com o filtro atual");
             emptyTitle.getStyleClass().add("section-header-label");
-            Label emptySub = new Label("Use os filtros acima ou clique em 'Atualizar Vagas' para carregar o pátio.");
+            Label emptySub = new Label("Use os filtros acima ou clique em 'Atualizar Pátio' para carregar o estacionamento.");
             emptySub.getStyleClass().add("card-subtitle");
             emptyBox.getChildren().addAll(emptyTitle, emptySub);
             vagasVisualContainer.getChildren().add(emptyBox);
@@ -575,8 +757,8 @@ public class MainPageController extends BaseController {
             Label floorBadge = new Label("Andar " + floor);
             floorBadge.getStyleClass().add("floor-badge");
 
-            long freeCount = spotsOnFloor.stream().filter(v -> "disponivel".equals(v.status())).count();
-            long outCount = spotsOnFloor.stream().filter(v -> "fora_de_servico".equals(v.status())).count();
+            long freeCount = Math.max(0L, spotsOnFloor.stream().filter(v -> "disponivel".equals(v.status())).count());
+            long outCount = Math.max(0L, spotsOnFloor.stream().filter(v -> "fora_de_servico".equals(v.status())).count());
             StringBuilder summaryText = new StringBuilder();
             summaryText.append(spotsOnFloor.size()).append(spotsOnFloor.size() == 1 ? " vaga visível" : " vagas visíveis")
                     .append(" • ").append(freeCount).append(freeCount == 1 ? " disponível" : " disponíveis");
@@ -662,6 +844,7 @@ public class MainPageController extends BaseController {
         tile.getStyleClass().add("spot-tile");
         tile.setFocusTraversable(true);
 
+        boolean isAdmin = ConfigManager.isAdmin();
         boolean ownCar = "ocupada".equals(vaga.status()) && isUserOwnPlate(vaga.licensePlate());
         String statusText;
         String statusPillClass;
@@ -688,7 +871,6 @@ public class MainPageController extends BaseController {
             tile.getStyleClass().add("spot-tile-highlighted");
         }
 
-        // Top Row: Spot Name + Status Badge
         HBox topRow = new HBox(8);
         topRow.setAlignment(Pos.CENTER_LEFT);
         Label spotCode = new Label(vaga.spotName());
@@ -699,12 +881,10 @@ public class MainPageController extends BaseController {
         statusPill.getStyleClass().add(statusPillClass);
         topRow.getChildren().addAll(spotCode, spacer, statusPill);
 
-        // Middle Row: Type Pill
         boolean isElectric = "eletrico".equalsIgnoreCase(vaga.type());
         Label typePill = new Label(isElectric ? "⚡ Elétrico" : "⛽ Combustão");
         typePill.getStyleClass().add(isElectric ? "type-pill-eletrico" : "type-pill-combustao");
 
-        // Bottom Row: Plate or Action Hint
         HBox bottomRow = new HBox(6);
         bottomRow.setAlignment(Pos.CENTER_LEFT);
         if (vaga.licensePlate() != null && !vaga.licensePlate().isBlank()) {
@@ -712,17 +892,21 @@ public class MainPageController extends BaseController {
             plateLabel.getStyleClass().add("plate-badge");
             bottomRow.getChildren().add(plateLabel);
         } else {
-            Label actionHint = new Label("Clique para estacionar / ajustar");
+            String hint = isAdmin
+                    ? "Clique para editar / status"
+                    : ("disponivel".equals(vaga.status()) ? "Clique para registrar entrada" : "Indisponível");
+            Label actionHint = new Label(hint);
             actionHint.getStyleClass().add("card-subtitle");
             bottomRow.getChildren().add(actionHint);
         }
 
         tile.getChildren().addAll(topRow, typePill, bottomRow);
 
-        tile.setOnMouseClicked(_ -> abrirModalAjustarVaga(vaga));
+        Runnable clickAction = () -> onSpotCardClicked(vaga);
+        tile.setOnMouseClicked(_ -> clickAction.run());
         tile.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ENTER || e.getCode() == KeyCode.SPACE) {
-                abrirModalAjustarVaga(vaga);
+                clickAction.run();
                 e.consume();
             }
         });
@@ -730,7 +914,394 @@ public class MainPageController extends BaseController {
         return tile;
     }
 
-    // ==================== MODAIS MENORES DE VAGA (CRIAR / AJUSTAR / EXCLUIR) ====================
+    private void onSpotCardClicked(Vaga vaga) {
+        if (vaga == null) return;
+        Stage stage = getMainStage();
+        if (ConfigManager.isAdmin()) {
+            abrirModalAjustarVagaAdmin(vaga);
+            return;
+        }
+        // Fluxo EP3 para usuário comum
+        if ("ocupada".equals(vaga.status())) {
+            if (isUserOwnPlate(vaga.licensePlate())) {
+                abrirModalRegistrarSaidaComPlaca(vaga.licensePlate());
+            } else if (stage != null) {
+                Toast.show(stage, "Esta vaga está ocupada por outro usuário.", Toast.Type.INFO);
+            }
+        } else if ("disponivel".equals(vaga.status())) {
+            abrirModalRegistrarEntradaComTipo(vaga.type());
+        } else if (stage != null) {
+            Toast.show(stage, "Esta vaga está fora de serviço.", Toast.Type.ERROR);
+        }
+    }
+
+    // ==================== EP3: REGISTRAR ENTRADA (entervehicle) & TICKET DIGITAL ====================
+    @FXML
+    public void abrirModalRegistrarEntrada() {
+        abrirModalRegistrarEntradaComTipo(null);
+    }
+
+    public void abrirModalRegistrarEntradaComPlaca(String preselectedPlate) {
+        abrirModalRegistrarEntradaInterno(null, preselectedPlate);
+    }
+
+    private void abrirModalRegistrarEntradaComTipo(String preferredType) {
+        abrirModalRegistrarEntradaInterno(preferredType, null);
+    }
+
+    private void abrirModalRegistrarEntradaInterno(String preferredType, String preselectedPlate) {
+        Stage owner = getMainStage();
+        String token = ConfigManager.getToken();
+        String username = ConfigManager.getUsername();
+        if (!SessionUtils.ensureSession(owner, token, username)) return;
+
+        if (!ConfigManager.isUser()) {
+            if (owner != null) {
+                Toast.show(owner, "Apenas usuários comuns (perfil user) podem registrar entrada de veículo.", Toast.Type.ERROR);
+            }
+            return;
+        }
+
+        Stage modal = createStyledModal(owner, "Registrar Entrada de Veículo", 450);
+        VBox card = new VBox(14);
+        card.getStyleClass().add("auth-card");
+
+        Label title = new Label("Registrar Entrada no Pátio");
+        title.getStyleClass().add("card-title");
+        Label subtitle = new Label("O servidor atribuirá automaticamente a primeira vaga disponível compatível (menor andar → ordem alfabética → menor número) e emitirá seu Ticket Digital.");
+        subtitle.getStyleClass().add("card-subtitle");
+        subtitle.setWrapText(true);
+
+        List<String> unparkedPlates = getUnparkedUserPlates(preferredType);
+        ComboBox<String> plateCombo = new ComboBox<>(FXCollections.observableArrayList(unparkedPlates));
+        plateCombo.setEditable(true);
+        plateCombo.setMaxWidth(Double.MAX_VALUE);
+        plateCombo.setCellFactory(_ -> createVehicleComboCell());
+        plateCombo.setPromptText("Selecione um veículo ou digite a placa (7 chars)");
+
+        if (preselectedPlate != null && !preselectedPlate.isBlank()) {
+            plateCombo.setValue(preselectedPlate.trim().toUpperCase(Locale.ROOT));
+            if (plateCombo.getEditor() != null) {
+                plateCombo.getEditor().setText(preselectedPlate.trim().toUpperCase(Locale.ROOT));
+            }
+        } else if (!unparkedPlates.isEmpty()) {
+            plateCombo.setValue(unparkedPlates.getFirst());
+            if (plateCombo.getEditor() != null) {
+                plateCombo.getEditor().setText(unparkedPlates.getFirst());
+            }
+        }
+
+        Button cancelBtn = new Button("Cancelar");
+        cancelBtn.getStyleClass().add("secondary-button");
+        cancelBtn.setCancelButton(true);
+        cancelBtn.setOnAction(_ -> modal.close());
+
+        Button confirmBtn = new Button("Emitir Ticket de Entrada");
+        confirmBtn.getStyleClass().add("primary-button");
+        confirmBtn.setDefaultButton(true);
+
+        Runnable submitAction = () -> {
+            String typed = plateCombo.getEditor() != null && !plateCombo.getEditor().getText().isBlank()
+                    ? plateCombo.getEditor().getText().trim()
+                    : (plateCombo.getValue() != null ? plateCombo.getValue().trim() : "");
+            if (!FieldValidation.validLicensePlate(typed)) {
+                Toast.show(modal, "Informe uma placa válida com 7 caracteres (ex.: ABC1D23).", Toast.Type.INFO);
+                return;
+            }
+            String normalizedPlate = typed.toUpperCase(Locale.ROOT);
+
+            setButtonBusy(confirmBtn, true);
+            new Thread(() -> {
+                try {
+                    Response response = SocketManager.sendRequest(Ticket.enterVehicleRequest(token, normalizedPlate));
+
+                    Platform.runLater(() -> {
+                        setButtonBusy(confirmBtn, false);
+                        if (!modal.isShowing() || SessionUtils.handleExpiredSession(owner, response)) {
+                            return;
+                        }
+                        if (response.statusCode() == 201) {
+                            try {
+                                Ticket.EntryTicket entryTicket = TicketResponseValidation.readEntryTicket(response.data());
+                                modal.close();
+                                highlightedSpotName = entryTicket.spotName();
+                                carregarVagas();
+                                mostrarModalTicketEntrada(entryTicket, response.message());
+                            } catch (IllegalArgumentException e) {
+                                Toast.show(modal, e.getMessage(), Toast.Type.ERROR);
+                            }
+                        } else {
+                            Toast.show(modal, response.message(), Toast.Type.ERROR);
+                        }
+                    });
+                } catch (ServerConnectionError ex) {
+                    Platform.runLater(() -> {
+                        setButtonBusy(confirmBtn, false);
+                        Toast.show(modal, ex.getMessage(), Toast.Type.ERROR);
+                    });
+                } catch (Exception ex) {
+                    Platform.runLater(() -> {
+                        setButtonBusy(confirmBtn, false);
+                        Toast.show(modal, "Erro inesperado ao registrar entrada.", Toast.Type.ERROR);
+                    });
+                }
+            }).start();
+        };
+
+        confirmBtn.setOnAction(_ -> submitAction.run());
+        if (plateCombo.getEditor() != null) {
+            plateCombo.getEditor().setOnAction(_ -> submitAction.run());
+        }
+
+        HBox actions = new HBox(10, cancelBtn, createSpacer(), confirmBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        card.getChildren().addAll(
+                new VBox(4, title, subtitle),
+                labeledControl("Placa do Veículo", plateCombo),
+                new Separator(),
+                actions
+        );
+
+        showModalWithCard(modal, card);
+    }
+
+    private void mostrarModalTicketEntrada(Ticket.EntryTicket ticket, String serverMessage) {
+        Stage owner = getMainStage();
+        Stage modal = createStyledModal(owner, "Ticket Digital de Entrada — " + ticket.licensePlate(), 460);
+        VBox card = new VBox(14);
+        card.getStyleClass().add("auth-card");
+
+        Label title = new Label("Ticket de Entrada Emitido");
+        title.getStyleClass().add("card-title");
+        Label subtitle = new Label(serverMessage != null ? serverMessage : "Entrada registrada com sucesso.");
+        subtitle.getStyleClass().add("card-subtitle");
+
+        TicketResponseValidation.FormattedDateTime dt = TicketResponseValidation.formatIsoDateTime(ticket.entryTime());
+        String tipoFmt = "eletrico".equalsIgnoreCase(ticket.type()) ? "⚡ Elétrico" : "⛽ Combustão";
+
+        VBox detailsBox = new VBox(8);
+        detailsBox.getStyleClass().add("ticket-receipt-box");
+        detailsBox.getChildren().addAll(
+                buildDetailRow("Vaga Atribuída:", ticket.spotName() + " (Andar " + ticket.floor() + ")"),
+                buildDetailRow("Placa do Veículo:", ticket.licensePlate()),
+                buildDetailRow("Tipo da Vaga:", tipoFmt),
+                buildDetailRow("Data de Entrada:", dt.date()),
+                buildDetailRow("Horário de Entrada:", dt.time()),
+                buildDetailRow("Ticket ID:", ticket.ticketId())
+        );
+
+        Button copyTicketBtn = new Button("Copiar ID do Ticket");
+        copyTicketBtn.getStyleClass().add("secondary-button");
+        copyTicketBtn.setOnAction(_ -> {
+            ClipboardContent content = new ClipboardContent();
+            content.putString(ticket.ticketId());
+            Clipboard.getSystemClipboard().setContent(content);
+            Toast.show(modal, "ID do ticket copiado!", Toast.Type.SUCCESS);
+        });
+
+        Button closeBtn = new Button("Concluir");
+        closeBtn.getStyleClass().add("primary-button");
+        closeBtn.setDefaultButton(true);
+        closeBtn.setCancelButton(true);
+        closeBtn.setOnAction(_ -> modal.close());
+
+        HBox actions = new HBox(10, copyTicketBtn, createSpacer(), closeBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        card.getChildren().addAll(new VBox(4, title, subtitle), detailsBox, new Separator(), actions);
+        showModalWithCard(modal, card);
+    }
+
+    // ==================== EP3: LIBERAR VAGA / SAÍDA (exitvehicle) & COMPROVANTE ====================
+    @FXML
+    public void abrirModalRegistrarSaida() {
+        abrirModalRegistrarSaidaComPlaca(null);
+    }
+
+    public void abrirModalRegistrarSaidaComPlaca(String preselectedPlate) {
+        Stage owner = getMainStage();
+        String token = ConfigManager.getToken();
+        String username = ConfigManager.getUsername();
+        if (!SessionUtils.ensureSession(owner, token, username)) return;
+
+        boolean isAdmin = ConfigManager.isAdmin();
+        Stage modal = createStyledModal(owner, "Liberar Vaga — Registrar Saída", 460);
+        VBox card = new VBox(14);
+        card.getStyleClass().add("auth-card");
+
+        Label title = new Label("Liberar Vaga (Saída de Veículo)");
+        title.getStyleClass().add("card-title");
+        Label subtitle = new Label("Informe a placa estacionada e o tempo de permanência em minutos (até 15 min isento; 16–60 min R$ 5,00; +R$ 5,00 por hora adicional).");
+        subtitle.getStyleClass().add("card-subtitle");
+        subtitle.setWrapText(true);
+
+        List<String> parkedCandidates = getParkedPlatesForCurrentOperator();
+        ComboBox<String> plateCombo = new ComboBox<>(FXCollections.observableArrayList(parkedCandidates));
+        plateCombo.setEditable(true);
+        plateCombo.setMaxWidth(Double.MAX_VALUE);
+        plateCombo.setCellFactory(_ -> createVehicleComboCell());
+        plateCombo.setPromptText(isAdmin ? "Selecione ou digite qualquer placa estacionada" : "Selecione seu veículo estacionado");
+
+        if (preselectedPlate != null && !preselectedPlate.isBlank()) {
+            String upper = preselectedPlate.trim().toUpperCase(Locale.ROOT);
+            plateCombo.setValue(upper);
+            if (plateCombo.getEditor() != null) {
+                plateCombo.getEditor().setText(upper);
+            }
+        } else if (!parkedCandidates.isEmpty()) {
+            plateCombo.setValue(parkedCandidates.getFirst());
+            if (plateCombo.getEditor() != null) {
+                plateCombo.getEditor().setText(parkedCandidates.getFirst());
+            }
+        }
+
+        TextField durationField = new TextField("60");
+        durationField.setPromptText("Ex.: 70 (inteiro maior que zero)");
+
+        Button cancelBtn = new Button("Cancelar");
+        cancelBtn.getStyleClass().add("secondary-button");
+        cancelBtn.setCancelButton(true);
+        cancelBtn.setOnAction(_ -> modal.close());
+
+        Button confirmBtn = new Button("Processar Saída");
+        confirmBtn.getStyleClass().add("primary-button");
+        confirmBtn.setDefaultButton(true);
+
+        Runnable submitAction = () -> {
+            String typedPlate = plateCombo.getEditor() != null && !plateCombo.getEditor().getText().isBlank()
+                    ? plateCombo.getEditor().getText().trim()
+                    : (plateCombo.getValue() != null ? plateCombo.getValue().trim() : "");
+            if (!FieldValidation.validLicensePlate(typedPlate)) {
+                Toast.show(modal, "Informe uma placa válida de 7 caracteres.", Toast.Type.INFO);
+                return;
+            }
+            Integer durationMinutes = FieldValidation.parseDurationMinutes(textOf(durationField));
+            if (durationMinutes == null) {
+                Toast.show(modal, "Informe um tempo de permanência inteiro maior que zero (em minutos).", Toast.Type.INFO);
+                return;
+            }
+
+            setButtonBusy(confirmBtn, true);
+            new Thread(() -> {
+                try {
+                    Response response = SocketManager.sendRequest(
+                            Ticket.exitVehicleRequest(token, typedPlate.toUpperCase(Locale.ROOT), durationMinutes)
+                    );
+
+                    Platform.runLater(() -> {
+                        setButtonBusy(confirmBtn, false);
+                        if (!modal.isShowing() || SessionUtils.handleExpiredSession(owner, response)) {
+                            return;
+                        }
+                        if (response.statusCode() == 200) {
+                            try {
+                                Ticket.ExitReceipt receipt = TicketResponseValidation.readExitReceipt(response.data());
+                                modal.close();
+                                highlightedSpotName = null;
+                                carregarVagas();
+                                mostrarModalComprovanteSaida(receipt, response.message());
+                            } catch (IllegalArgumentException e) {
+                                Toast.show(modal, e.getMessage(), Toast.Type.ERROR);
+                            }
+                        } else {
+                            Toast.show(modal, response.message(), Toast.Type.ERROR);
+                        }
+                    });
+                } catch (ServerConnectionError ex) {
+                    Platform.runLater(() -> {
+                        setButtonBusy(confirmBtn, false);
+                        Toast.show(modal, ex.getMessage(), Toast.Type.ERROR);
+                    });
+                } catch (Exception ex) {
+                    Platform.runLater(() -> {
+                        setButtonBusy(confirmBtn, false);
+                        Toast.show(modal, "Erro inesperado ao registrar saída.", Toast.Type.ERROR);
+                    });
+                }
+            }).start();
+        };
+
+        confirmBtn.setOnAction(_ -> submitAction.run());
+        durationField.setOnAction(_ -> submitAction.run());
+
+        HBox actions = new HBox(10, cancelBtn, createSpacer(), confirmBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        card.getChildren().addAll(
+                new VBox(4, title, subtitle),
+                labeledControl("Placa do Veículo Estacionado", plateCombo),
+                labeledControl("Tempo de Permanência (minutos)", durationField),
+                new Separator(),
+                actions
+        );
+
+        showModalWithCard(modal, card);
+        Platform.runLater(durationField::requestFocus);
+    }
+
+    private void mostrarModalComprovanteSaida(Ticket.ExitReceipt receipt, String serverMessage) {
+        Stage owner = getMainStage();
+        Stage modal = createStyledModal(owner, "Comprovante de Saída — " + receipt.licensePlate(), 470);
+        VBox card = new VBox(14);
+        card.getStyleClass().add("auth-card");
+
+        Label title = new Label("Saída Registrada — Vaga Liberada");
+        title.getStyleClass().add("card-title");
+        Label subtitle = new Label(serverMessage != null ? serverMessage : "Sessão de estacionamento arquivada.");
+        subtitle.getStyleClass().add("card-subtitle");
+
+        TicketResponseValidation.FormattedDateTime entryDt = TicketResponseValidation.formatIsoDateTime(receipt.entryTime());
+        TicketResponseValidation.FormattedDateTime exitDt = TicketResponseValidation.formatIsoDateTime(receipt.exitTime());
+        String valorFormatado = String.format(Locale.forLanguageTag("pt-BR"), "R$ %.2f", receipt.amount());
+
+        HBox totalRow = new HBox(10);
+        totalRow.setAlignment(Pos.CENTER_LEFT);
+        Label totalLbl = new Label("Taxa Calculada:");
+        totalLbl.getStyleClass().add("section-header-label");
+        Label amountVal = new Label(valorFormatado);
+        amountVal.getStyleClass().add("ticket-amount-highlight");
+        totalRow.getChildren().addAll(totalLbl, createSpacer(), amountVal);
+
+        VBox detailsBox = new VBox(8);
+        detailsBox.getStyleClass().add("ticket-receipt-box");
+        detailsBox.getChildren().addAll(
+                totalRow,
+                new Separator(),
+                buildDetailRow("Placa:", receipt.licensePlate()),
+                buildDetailRow("Vaga Liberada:", receipt.spotName() + " (Andar " + receipt.floor() + ")"),
+                buildDetailRow("Entrada:", entryDt.combined()),
+                buildDetailRow("Saída:", exitDt.combined()),
+                buildDetailRow("Permanência:", receipt.durationMinutes() + " min"),
+                buildDetailRow("Ticket Arquivado:", receipt.ticketId())
+        );
+
+        Button closeBtn = new Button("Fechar Comprovante");
+        closeBtn.getStyleClass().add("primary-button");
+        closeBtn.setDefaultButton(true);
+        closeBtn.setCancelButton(true);
+        closeBtn.setOnAction(_ -> modal.close());
+
+        HBox actions = new HBox(10, createSpacer(), closeBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        card.getChildren().addAll(new VBox(4, title, subtitle), detailsBox, actions);
+        showModalWithCard(modal, card);
+    }
+
+    private HBox buildDetailRow(String keyText, String valueText) {
+        HBox row = new HBox(8);
+        row.setAlignment(Pos.CENTER_LEFT);
+        Label k = new Label(keyText);
+        k.getStyleClass().add("card-subtitle");
+        Label v = new Label(valueText != null ? valueText : "—");
+        v.getStyleClass().add("ticket-mono-value");
+        v.setWrapText(true);
+        row.getChildren().addAll(k, createSpacer(), v);
+        return row;
+    }
+
+    // ==================== MODAIS ADMINISTRATIVOS DE VAGA (CRIAR / EDITAR / EXCLUIR) ====================
     @FXML
     public void abrirModalCriarVaga() {
         Stage owner = getMainStage();
@@ -758,11 +1329,6 @@ public class MainPageController extends BaseController {
         typeCombo.setValue("combustao");
         typeCombo.setMaxWidth(Double.MAX_VALUE);
 
-        ComboBox<String> statusCombo = new ComboBox<>(FXCollections.observableArrayList("disponivel"));
-        statusCombo.setValue("disponivel");
-        statusCombo.setDisable(true);
-        statusCombo.setMaxWidth(Double.MAX_VALUE);
-
         Button cancelBtn = new Button("Cancelar");
         cancelBtn.getStyleClass().add("secondary-button");
         cancelBtn.setCancelButton(true);
@@ -776,7 +1342,6 @@ public class MainPageController extends BaseController {
             String spotName = textOf(spotNameField).trim();
             String floorText = textOf(floorField).trim();
             String type = typeCombo.getValue();
-            String status = statusCombo.getValue();
 
             if (!FieldValidation.validSpotName(spotName)) {
                 Toast.show(modal, "Informe o identificador da vaga (1 a 4 caracteres).", Toast.Type.INFO);
@@ -787,8 +1352,8 @@ public class MainPageController extends BaseController {
                 Toast.show(modal, "O andar deve ser um número inteiro válido.", Toast.Type.INFO);
                 return;
             }
-            if (!FieldValidation.validType(type) || !FieldValidation.validVagaStatus(status)) {
-                Toast.show(modal, "Selecione tipo e status válidos.", Toast.Type.INFO);
+            if (!FieldValidation.validType(type)) {
+                Toast.show(modal, "Selecione um tipo válido.", Toast.Type.INFO);
                 return;
             }
 
@@ -836,7 +1401,6 @@ public class MainPageController extends BaseController {
                 labeledControl("Identificador da Vaga", spotNameField),
                 labeledControl("Andar", floorField),
                 labeledControl("Tipo da Vaga", typeCombo),
-                labeledControl("Status Inicial", statusCombo),
                 new Separator(),
                 actions
         );
@@ -845,93 +1409,68 @@ public class MainPageController extends BaseController {
         Platform.runLater(spotNameField::requestFocus);
     }
 
-    public void abrirModalAjustarVaga(Vaga vaga) {
+    public void abrirModalAjustarVagaAdmin(Vaga vaga) {
         if (vaga == null) return;
         Stage owner = getMainStage();
         String token = ConfigManager.getToken();
         String username = ConfigManager.getUsername();
         if (!SessionUtils.ensureSession(owner, token, username)) return;
 
-        boolean isAdmin = ConfigManager.isAdmin();
-        if (!isAdmin && "fora_de_servico".equals(vaga.status())) {
-            if (owner != null) {
-                Toast.show(owner, "Esta vaga está fora de serviço e só pode ser alterada por um administrador.", Toast.Type.ERROR);
-            }
-            return;
-        }
-        Stage modal = createStyledModal(owner, "Ajustar Vaga — " + vaga.spotName(), 450);
-
+        Stage modal = createStyledModal(owner, "Gerenciar Vaga — " + vaga.spotName(), 450);
         VBox card = new VBox(14);
         card.getStyleClass().add("auth-card");
 
         Label title = new Label("Vaga " + vaga.spotName());
         title.getStyleClass().add("card-title");
         String tipoLabel = "eletrico".equalsIgnoreCase(vaga.type()) ? "Elétrico ⚡" : "Combustão ⛽";
-        Label subtitle = new Label("Andar " + vaga.floor() + " • Tipo: " + tipoLabel);
+        Label subtitle = new Label("Andar " + vaga.floor() + " • Tipo: " + tipoLabel + " • Status: " + vaga.status());
         subtitle.getStyleClass().add("card-subtitle");
-
-        TextField newSpotNameField = new TextField(vaga.spotName());
-        newSpotNameField.setPromptText("Novo código da vaga (1–4 chars)");
-        newSpotNameField.setDisable("ocupada".equals(vaga.status()));
-
-        TextField floorField = new TextField(String.valueOf(vaga.floor()));
-        floorField.setPromptText("Andar");
-        floorField.setDisable("ocupada".equals(vaga.status()));
-
-        ObservableList<String> statusOptions = isAdmin
-                ? ("ocupada".equals(vaga.status())
-                        ? FXCollections.observableArrayList("disponivel", "ocupada")
-                        : FXCollections.observableArrayList("disponivel", "fora_de_servico"))
-                : FXCollections.observableArrayList("disponivel", "ocupada");
-        ComboBox<String> statusCombo = new ComboBox<>(statusOptions);
-        statusCombo.setValue(vaga.status());
-        statusCombo.setMaxWidth(Double.MAX_VALUE);
-
-        ComboBox<String> vehicleCombo = new ComboBox<>();
-        vehicleCombo.setMaxWidth(Double.MAX_VALUE);
-        vehicleCombo.setCellFactory(_ -> createVehicleComboCell());
-        vehicleCombo.setButtonCell(createVehicleComboCell());
-        vehicleCombo.setEditable(false);
-        vehicleCombo.setPromptText("Selecione um veículo disponível");
-
-        List<String> availablePlates = getAvailableUserPlatesForSpot(vaga);
-        vehicleCombo.setItems(FXCollections.observableArrayList(availablePlates));
-        if (vaga.licensePlate() != null && !vaga.licensePlate().isBlank()) {
-            vehicleCombo.setValue(vaga.licensePlate());
-        }
-
-        CheckBox clearPlateCheck = new CheckBox(isAdmin
-                ? "Liberar veículo e desocupar vaga"
-                : "Liberar veículo desta vaga (limpar placa)");
-
-        vehicleCombo.valueProperty().addListener((_, _, newVal) -> {
-            if (newVal != null && !newVal.isBlank() && "disponivel".equals(statusCombo.getValue())) {
-                statusCombo.setValue("ocupada");
-            }
-        });
-
-        clearPlateCheck.selectedProperty().addListener((_, _, selected) -> {
-            if (selected) {
-                vehicleCombo.setValue(null);
-                if (vehicleCombo.getEditor() != null) {
-                    vehicleCombo.getEditor().clear();
-                }
-                if ("ocupada".equals(statusCombo.getValue())) {
-                    statusCombo.setValue("disponivel");
-                }
-            }
-            vehicleCombo.setDisable(selected);
-        });
 
         Button cancelBtn = new Button("Fechar");
         cancelBtn.getStyleClass().add("secondary-button");
         cancelBtn.setCancelButton(true);
         cancelBtn.setOnAction(_ -> modal.close());
 
+        if ("ocupada".equals(vaga.status())) {
+            VBox occupiedBox = new VBox(8);
+            occupiedBox.getStyleClass().add("ticket-receipt-box");
+            Label info = new Label("Esta vaga está ocupada pelo veículo " + vaga.licensePlate()
+                    + ". Na EP3, registre a saída do veículo antes de renomear, mudar de andar, colocar fora de serviço ou excluir a vaga.");
+            info.getStyleClass().add("card-subtitle");
+            info.setWrapText(true);
+            occupiedBox.getChildren().addAll(
+                    buildDetailRow("Veículo Estacionado:", vaga.licensePlate()),
+                    info
+            );
+
+            Button exitBtn = new Button("Liberar Vaga (exitvehicle)");
+            exitBtn.getStyleClass().add("primary-button");
+            exitBtn.setDefaultButton(true);
+            exitBtn.setOnAction(_ -> {
+                modal.close();
+                abrirModalRegistrarSaidaComPlaca(vaga.licensePlate());
+            });
+
+            HBox actions = new HBox(10, cancelBtn, createSpacer(), exitBtn);
+            actions.setAlignment(Pos.CENTER_RIGHT);
+
+            card.getChildren().addAll(new VBox(4, title, subtitle), occupiedBox, new Separator(), actions);
+            showModalWithCard(modal, card);
+            return;
+        }
+
+        TextField newSpotNameField = new TextField(vaga.spotName());
+        newSpotNameField.setPromptText("Novo código da vaga (1–4 chars)");
+
+        TextField floorField = new TextField(String.valueOf(vaga.floor()));
+        floorField.setPromptText("Andar");
+
+        ComboBox<String> statusCombo = new ComboBox<>(FXCollections.observableArrayList("disponivel", "fora_de_servico"));
+        statusCombo.setValue(vaga.status());
+        statusCombo.setMaxWidth(Double.MAX_VALUE);
+
         Button deleteBtn = new Button("Excluir Vaga");
         deleteBtn.getStyleClass().add("danger-button");
-        deleteBtn.setVisible(isAdmin);
-        deleteBtn.setManaged(isAdmin);
 
         Button saveBtn = new Button("Salvar Alterações");
         saveBtn.getStyleClass().add("primary-button");
@@ -939,103 +1478,39 @@ public class MainPageController extends BaseController {
 
         Runnable saveAction = () -> {
             String newSpotName = null;
-            Integer floor = null;
-
-            if (isAdmin) {
-                String candidateName = textOf(newSpotNameField).trim();
-                if (!candidateName.isEmpty() && !Objects.equals(candidateName, vaga.spotName())) {
-                    newSpotName = candidateName;
+            String candidateName = textOf(newSpotNameField).trim();
+            if (!candidateName.isEmpty() && !Objects.equals(candidateName, vaga.spotName())) {
+                if (!FieldValidation.validSpotName(candidateName)) {
+                    Toast.show(modal, "O identificador da vaga deve ter entre 1 e 4 caracteres.", Toast.Type.INFO);
+                    return;
                 }
-                String floorText = textOf(floorField).trim();
-                if (!floorText.isEmpty()) {
-                    floor = FieldValidation.parseFloor(floorText);
-                    if (floor == null) {
-                        Toast.show(modal, "O andar deve ser um número inteiro válido.", Toast.Type.INFO);
-                        return;
-                    }
-                    if (floor == vaga.floor()) {
-                        floor = null;
-                    }
+                newSpotName = candidateName;
+            }
+
+            Integer floor = null;
+            String floorText = textOf(floorField).trim();
+            if (!floorText.isEmpty()) {
+                floor = FieldValidation.parseFloor(floorText);
+                if (floor == null) {
+                    Toast.show(modal, "O andar deve ser um número inteiro válido.", Toast.Type.INFO);
+                    return;
+                }
+                if (floor == vaga.floor()) {
+                    floor = null;
                 }
             }
 
             String status = statusCombo.getValue();
-            if (status != null && !FieldValidation.validVagaStatus(status)) {
-                Toast.show(modal, "Status da vaga inválido.", Toast.Type.INFO);
-                return;
-            }
-
-            boolean clearPlate = clearPlateCheck.isSelected();
-            String typedPlate = "";
-            if (vehicleCombo.isEditable() && vehicleCombo.getEditor() != null
-                    && !vehicleCombo.getEditor().getText().isBlank()) {
-                typedPlate = vehicleCombo.getEditor().getText().trim();
-            } else if (vehicleCombo.getValue() != null) {
-                typedPlate = vehicleCombo.getValue().trim();
-            }
-
-            boolean includePlate = false;
-            String licensePlateToSend = null;
-
-            if (isAdmin) {
-                if (clearPlate || "disponivel".equals(status) || "fora_de_servico".equals(status)) {
-                    if (vaga.licensePlate() != null || clearPlate) {
-                        includePlate = true;
-                    }
-                }
-            } else {
-                if (clearPlate || "disponivel".equals(status) || "fora_de_servico".equals(status)) {
-                    if (vaga.licensePlate() != null || clearPlate) {
-                        includePlate = true;
-                    }
-                } else if (!typedPlate.isEmpty()) {
-                    if (!Objects.equals(typedPlate, vaga.licensePlate())) {
-                        includePlate = true;
-                        licensePlateToSend = typedPlate;
-                    }
-                }
-
-                if ("ocupada".equals(status)) {
-                    String effectivePlate = includePlate ? licensePlateToSend : vaga.licensePlate();
-                    if (effectivePlate == null || effectivePlate.isBlank()) {
-                        Toast.show(modal, "Para ocupar a vaga, selecione um veículo da sua conta.", Toast.Type.INFO);
-                        return;
-                    }
-                    if (!FieldValidation.validLicensePlate(effectivePlate)) {
-                        Toast.show(modal, "A placa do veículo deve ter exatamente 7 caracteres.", Toast.Type.INFO);
-                        return;
-                    }
-                }
-            }
-
-            if (includePlate && licensePlateToSend != null) {
-                for (Vehicle v : vehiclesList) {
-                    if (v != null && v.licensePlate() != null
-                            && v.licensePlate().trim().equalsIgnoreCase(licensePlateToSend)
-                            && !Objects.equals(v.type(), vaga.type())) {
-                        Toast.show(
-                                modal,
-                                "Tipo do veículo (" + v.type() + ") incompatível com o tipo da vaga (" + vaga.type() + ").",
-                                Toast.Type.ERROR
-                        );
-                        return;
-                    }
-                }
-            }
-
-            if (Objects.equals(status, vaga.status()) && (newSpotName != null || floor != null || includePlate)) {
+            if (Objects.equals(status, vaga.status())) {
                 status = null;
             }
 
-            if (newSpotName == null && floor == null && status == null && !includePlate) {
-                Toast.show(modal, "Altere pelo menos um campo para salvar.", Toast.Type.INFO);
+            if (newSpotName == null && floor == null && status == null) {
+                Toast.show(modal, "Altere identificador, andar ou status antes de salvar.", Toast.Type.INFO);
                 return;
             }
 
-            Request request = isAdmin
-                    ? Vaga.updateVagaRequest(token, vaga.spotName(), newSpotName, floor, status, includePlate, licensePlateToSend)
-                    : Vaga.updateVagaUserRequest(token, vaga.spotName(), status, includePlate, licensePlateToSend);
-
+            Request request = Vaga.updateVagaRequest(token, vaga.spotName(), newSpotName, floor, status);
             setButtonBusy(saveBtn, true);
             new Thread(() -> {
                 try {
@@ -1105,39 +1580,20 @@ public class MainPageController extends BaseController {
         newSpotNameField.setOnAction(_ -> saveAction.run());
         floorField.setOnAction(_ -> saveAction.run());
 
-        card.getChildren().add(new VBox(4, title, subtitle));
-        if (isAdmin) {
-            HBox adminRow = new HBox(10);
-            VBox nameBox = labeledControl("Novo Identificador", newSpotNameField);
-            HBox.setHgrow(nameBox, Priority.ALWAYS);
-            VBox floorBox = labeledControl("Andar", floorField);
-            floorBox.setPrefWidth(110);
-            adminRow.getChildren().addAll(nameBox, floorBox);
-            card.getChildren().add(adminRow);
-        }
-
-        VBox plateBox;
-        if (isAdmin) {
-            plateBox = new VBox(6);
-            if (vaga.licensePlate() != null && !vaga.licensePlate().isBlank()) {
-                Label currentVehicleLabel = new Label("Veículo estacionado: " + vaga.licensePlate());
-                currentVehicleLabel.getStyleClass().add("field-label");
-                plateBox.getChildren().addAll(currentVehicleLabel, clearPlateCheck);
-            } else {
-                plateBox.setVisible(false);
-                plateBox.setManaged(false);
-            }
-        } else {
-            plateBox = labeledControl("Veículo na Vaga (disponíveis da sua conta)", vehicleCombo);
-            plateBox.getChildren().add(clearPlateCheck);
-        }
+        HBox adminRow = new HBox(10);
+        VBox nameBox = labeledControl("Novo Identificador", newSpotNameField);
+        HBox.setHgrow(nameBox, Priority.ALWAYS);
+        VBox floorBox = labeledControl("Andar", floorField);
+        floorBox.setPrefWidth(110);
+        adminRow.getChildren().addAll(nameBox, floorBox);
 
         HBox actions = new HBox(10, cancelBtn, deleteBtn, createSpacer(), saveBtn);
         actions.setAlignment(Pos.CENTER_RIGHT);
 
         card.getChildren().addAll(
-                labeledControl("Status de Ocupação", statusCombo),
-                plateBox,
+                new VBox(4, title, subtitle),
+                adminRow,
+                labeledControl("Status Administrativo", statusCombo),
                 new Separator(),
                 actions
         );
@@ -1166,38 +1622,43 @@ public class MainPageController extends BaseController {
         };
     }
 
-    private List<String> getAvailableUserPlatesForSpot(Vaga currentSpot) {
-        String currentSpotName = currentSpot != null ? currentSpot.spotName() : null;
-        String currentSpotPlate = currentSpot != null ? currentSpot.licensePlate() : null;
-
-        List<String> availablePlates = new ArrayList<>();
+    private List<String> getUnparkedUserPlates(String preferredType) {
+        List<String> preferred = new ArrayList<>();
+        List<String> others = new ArrayList<>();
         for (Vehicle v : vehiclesList) {
             if (v == null || v.licensePlate() == null) continue;
-            String plate = v.licensePlate().trim();
-            boolean parkedInAnotherSpot = false;
-            for (Vaga spot : allVagasList) {
-                if (spot != null && "ocupada".equals(spot.status()) && spot.licensePlate() != null
-                        && spot.licensePlate().trim().equalsIgnoreCase(plate)
-                        && (currentSpotName == null || !Objects.equals(spot.spotName(), currentSpotName))) {
-                    parkedInAnotherSpot = true;
-                    break;
-                }
-            }
-            if (!parkedInAnotherSpot) {
-                availablePlates.add(plate);
+            String plate = v.licensePlate().trim().toUpperCase(Locale.ROOT);
+            if (findParkedSpotForPlate(plate) != null) continue;
+            if (preferredType != null && preferredType.equalsIgnoreCase(v.type())) {
+                preferred.add(plate);
+            } else {
+                others.add(plate);
             }
         }
-
-        if (currentSpotPlate != null && !currentSpotPlate.isBlank()
-                && availablePlates.stream().noneMatch(p -> p.equalsIgnoreCase(currentSpotPlate.trim()))) {
-            if (ConfigManager.isAdmin() || isUserOwnPlate(currentSpotPlate)) {
-                availablePlates.addFirst(currentSpotPlate.trim());
-            }
-        }
-        return availablePlates;
+        preferred.addAll(others);
+        return preferred;
     }
 
-    // ==================== LOCALIZAR VEÍCULO POR PLACA ====================
+    private List<String> getParkedPlatesForCurrentOperator() {
+        List<String> plates = new ArrayList<>();
+        if (ConfigManager.isAdmin()) {
+            for (Vaga spot : allVagasList) {
+                if (spot != null && "ocupada".equals(spot.status())
+                        && spot.licensePlate() != null && !spot.licensePlate().isBlank()) {
+                    plates.add(spot.licensePlate().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        } else {
+            for (Vehicle v : vehiclesList) {
+                if (v != null && v.licensePlate() != null && findParkedSpotForPlate(v.licensePlate()) != null) {
+                    plates.add(v.licensePlate().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        return plates;
+    }
+
+    // ==================== LOCALIZAR VEÍCULO POR PLACA (findvehicle EP3) ====================
     @FXML
     public void localizarVeiculo() {
         Stage stage = getMainStage();
@@ -1210,20 +1671,20 @@ public class MainPageController extends BaseController {
             highlightedSpotName = null;
             renderVagasVisualGrid();
             if (findVehicleResultLabel != null) {
-                findVehicleResultLabel.setText("Informe uma placa válida para localizar.");
+                findVehicleResultLabel.setText("Informe uma placa válida de 7 caracteres para localizar.");
             }
-            Toast.show(stage, "Informe a placa do veículo para busca.", Toast.Type.INFO);
+            Toast.show(stage, "Informe uma placa válida para busca.", Toast.Type.INFO);
             return;
         }
 
         if (findVehicleResultLabel != null) {
-            findVehicleResultLabel.setText("Buscando localização para a placa " + plate + "...");
+            findVehicleResultLabel.setText("Buscando localização para a placa " + plate.toUpperCase(Locale.ROOT) + "...");
         }
         setButtonBusy(findVehicleBtn, true);
 
         new Thread(() -> {
             try {
-                Response response = SocketManager.sendRequest(Vaga.findVehicleRequest(token, plate));
+                Response response = SocketManager.sendRequest(Vaga.findVehicleRequest(token, plate.toUpperCase(Locale.ROOT)));
 
                 Platform.runLater(() -> {
                     setButtonBusy(findVehicleBtn, false);
@@ -1234,10 +1695,17 @@ public class MainPageController extends BaseController {
                         try {
                             Vaga.Location location = VagaResponseValidation.readLocation(response.data());
                             highlightedSpotName = location.spotName();
+                            TicketResponseValidation.FormattedDateTime dt = TicketResponseValidation.formatIsoDateTime(location.entryTime());
                             if (findVehicleResultLabel != null) {
                                 findVehicleResultLabel.setText(String.format(
-                                        "Placa %s localizada → Vaga %s (Andar %d • %s)",
-                                        plate.toUpperCase(), location.spotName(), location.floor(), location.status()));
+                                        "Placa %s → Vaga %s (Andar %d) • Entrada: %s às %s • Ticket: %s",
+                                        plate.toUpperCase(Locale.ROOT),
+                                        location.spotName(),
+                                        location.floor(),
+                                        dt.date(),
+                                        dt.time(),
+                                        location.ticketId()
+                                ));
                             }
                             renderVagasVisualGrid();
                             Toast.show(stage, response.message(), Toast.Type.SUCCESS);
@@ -1245,7 +1713,7 @@ public class MainPageController extends BaseController {
                             highlightedSpotName = null;
                             renderVagasVisualGrid();
                             if (findVehicleResultLabel != null) {
-                                findVehicleResultLabel.setText("Resposta de localização inválida.");
+                                findVehicleResultLabel.setText("Resposta de localização fora do formato esperado.");
                             }
                             Toast.show(stage, e.getMessage(), Toast.Type.ERROR);
                         }
@@ -1253,7 +1721,7 @@ public class MainPageController extends BaseController {
                         highlightedSpotName = null;
                         renderVagasVisualGrid();
                         if (findVehicleResultLabel != null) {
-                            findVehicleResultLabel.setText("Nenhuma vaga localizada para " + plate.toUpperCase() + " (" + response.message() + ")");
+                            findVehicleResultLabel.setText("Placa " + plate.toUpperCase(Locale.ROOT) + ": " + response.message());
                         }
                         Toast.show(stage, response.message(), Toast.Type.ERROR);
                     }
@@ -1282,18 +1750,21 @@ public class MainPageController extends BaseController {
         }).start();
     }
 
-    // ==================== GALERIA VISUAL DE VEÍCULOS & MODAIS MENORES ====================
+    // ==================== GALERIA VISUAL DE VEÍCULOS (getvehicles & readvehicles) ====================
     @FXML
-    public void carregarMeusVeiculos() {
+    public void carregarVeiculos() {
         Stage stage = getMainStage();
         String token = ConfigManager.getToken();
         String username = ConfigManager.getUsername();
         if (!SessionUtils.ensureSession(stage, token, username)) return;
 
+        boolean isAdmin = ConfigManager.isAdmin();
+        Request req = isAdmin ? Vehicle.readVehiclesRequest(token) : Vehicle.getVehiclesRequest(token);
+
         setButtonBusy(refreshVehiclesBtn, true);
         new Thread(() -> {
             try {
-                Response response = SocketManager.sendRequest(Vehicle.getVehiclesRequest(token));
+                Response response = SocketManager.sendRequest(req);
 
                 Platform.runLater(() -> {
                     setButtonBusy(refreshVehiclesBtn, false);
@@ -1331,24 +1802,16 @@ public class MainPageController extends BaseController {
         if (vehiclesVisualPane == null) return;
         vehiclesVisualPane.getChildren().clear();
 
-        if (ConfigManager.isAdmin()) {
-            VBox adminHint = new VBox(8);
-            adminHint.setPadding(new Insets(24));
-            Label title = new Label("Modo Administrador: pesquise qualquer veículo pela placa acima");
-            title.getStyleClass().add("section-header-label");
-            Label sub = new Label("Ao pesquisar uma placa no campo superior, uma janela menor será aberta com os dados do veículo para consulta ou exclusão.");
-            sub.getStyleClass().add("card-subtitle");
-            adminHint.getChildren().addAll(title, sub);
-            vehiclesVisualPane.getChildren().add(adminHint);
-            return;
-        }
-
         if (vehiclesList.isEmpty()) {
             VBox emptyBox = new VBox(10);
             emptyBox.setPadding(new Insets(28));
-            Label emptyTitle = new Label("Sua garagem ainda está vazia");
+            Label emptyTitle = new Label(ConfigManager.isAdmin()
+                    ? "Nenhum veículo cadastrado no servidor"
+                    : "Sua garagem ainda está vazia");
             emptyTitle.getStyleClass().add("section-header-label");
-            Label emptySub = new Label("Clique em '+ Cadastrar Veículo' no canto superior direito para adicionar seu primeiro veículo.");
+            Label emptySub = new Label(ConfigManager.isAdmin()
+                    ? "Clique em 'Recarregar Veículos' para atualizar a listagem administrativa."
+                    : "Clique em '+ Cadastrar Veículo' no canto superior direito para adicionar seu primeiro veículo.");
             emptySub.getStyleClass().add("card-subtitle");
             emptyBox.getChildren().addAll(emptyTitle, emptySub);
             vehiclesVisualPane.getChildren().add(emptyBox);
@@ -1368,7 +1831,6 @@ public class MainPageController extends BaseController {
         card.getStyleClass().add("vehicle-tile");
         card.setFocusTraversable(true);
 
-        // Mercosul-style plate header
         HBox plateBox = new HBox();
         plateBox.setAlignment(Pos.CENTER);
         plateBox.getStyleClass().add("mercosul-plate-box");
@@ -1376,13 +1838,11 @@ public class MainPageController extends BaseController {
         plateLabel.getStyleClass().add("mercosul-plate-text");
         plateBox.getChildren().add(plateLabel);
 
-        // Brand & Model
         String modelText = (vehicle.model() != null && !vehicle.model().isBlank()) ? " " + vehicle.model() : "";
         Label brandModelLabel = new Label(vehicle.brand() + modelText);
         brandModelLabel.getStyleClass().add("vehicle-brand-title");
         brandModelLabel.setWrapText(true);
 
-        // Type & Parking Status Row
         HBox metaRow = new HBox(8);
         metaRow.setAlignment(Pos.CENTER_LEFT);
         boolean isElectric = "eletrico".equalsIgnoreCase(vehicle.type());
@@ -1435,7 +1895,7 @@ public class MainPageController extends BaseController {
         subtitle.getStyleClass().add("card-subtitle");
 
         TextField plateField = new TextField();
-        plateField.setPromptText("Ex.: ABC1234");
+        plateField.setPromptText("Ex.: ABC1D23");
 
         TextField brandField = new TextField();
         brandField.setPromptText("Ex.: Chevrolet");
@@ -1485,9 +1945,7 @@ public class MainPageController extends BaseController {
                         if (response.statusCode() == 201) {
                             modal.close();
                             Toast.show(owner, response.message(), Toast.Type.SUCCESS);
-                            if (ConfigManager.isUser()) {
-                                carregarMeusVeiculos();
-                            }
+                            carregarVeiculos();
                         } else {
                             Toast.show(modal, response.message(), Toast.Type.ERROR);
                         }
@@ -1585,7 +2043,7 @@ public class MainPageController extends BaseController {
         if (!SessionUtils.ensureSession(owner, token, username)) return;
 
         boolean isAdmin = ConfigManager.isAdmin();
-        Stage modal = createStyledModal(owner, "Ficha do Veículo — " + vehicle.licensePlate(), 440);
+        Stage modal = createStyledModal(owner, "Ficha do Veículo — " + vehicle.licensePlate(), 460);
         VBox card = new VBox(14);
         card.getStyleClass().add("auth-card");
 
@@ -1594,8 +2052,9 @@ public class MainPageController extends BaseController {
         String parkedInfo = findParkedSpotForPlate(vehicle.licensePlate());
         Label subtitle = new Label(parkedInfo != null
                 ? "Atualmente estacionado na vaga " + parkedInfo
-                : (isAdmin ? "Visualize os dados cadastrais ou remova o veículo." : "Edite os dados cadastrais ou remova o veículo."));
+                : (isAdmin ? "Visualize os dados cadastrais ou remova o veículo." : "Edite os dados cadastrais, estacione ou remova o veículo."));
         subtitle.getStyleClass().add("card-subtitle");
+        subtitle.setWrapText(true);
 
         TextField brandField = new TextField(vehicle.brand() != null ? vehicle.brand() : "");
         brandField.setPromptText("Marca do veículo");
@@ -1617,6 +2076,20 @@ public class MainPageController extends BaseController {
         typeCombo.setValue(vehicle.type());
         typeCombo.setMaxWidth(Double.MAX_VALUE);
         typeCombo.setDisable(isAdmin);
+
+        Button parkingQuickBtn = new Button(parkedInfo != null ? "Liberar Vaga (Saída)" : "Estacionar Agora");
+        parkingQuickBtn.getStyleClass().add("secondary-button");
+        boolean canQuickParkOrExit = parkedInfo != null || !isAdmin;
+        parkingQuickBtn.setVisible(canQuickParkOrExit);
+        parkingQuickBtn.setManaged(canQuickParkOrExit);
+        parkingQuickBtn.setOnAction(_ -> {
+            modal.close();
+            if (parkedInfo != null) {
+                abrirModalRegistrarSaidaComPlaca(vehicle.licensePlate());
+            } else {
+                abrirModalRegistrarEntradaComPlaca(vehicle.licensePlate());
+            }
+        });
 
         Button cancelBtn = new Button("Fechar");
         cancelBtn.getStyleClass().add("secondary-button");
@@ -1688,9 +2161,7 @@ public class MainPageController extends BaseController {
                         if (response.statusCode() == 200) {
                             modal.close();
                             Toast.show(owner, response.message(), Toast.Type.SUCCESS);
-                            if (ConfigManager.isUser()) {
-                                carregarMeusVeiculos();
-                            }
+                            carregarVeiculos();
                         } else {
                             Toast.show(modal, response.message(), Toast.Type.ERROR);
                         }
@@ -1723,9 +2194,8 @@ public class MainPageController extends BaseController {
                         if (response.statusCode() == 200) {
                             modal.close();
                             Toast.show(owner, response.message(), Toast.Type.SUCCESS);
-                            if (ConfigManager.isUser()) {
-                                carregarMeusVeiculos();
-                            }
+                            carregarVeiculos();
+                            carregarVagas();
                         } else {
                             Toast.show(modal, response.message(), Toast.Type.ERROR);
                         }
@@ -1751,11 +2221,14 @@ public class MainPageController extends BaseController {
         VBox modelBox = labeledControl("Modelo", modelField);
         modelBox.getChildren().add(clearModelCheck);
 
+        HBox headerRow = new HBox(8, new VBox(4, title, subtitle), createSpacer(), parkingQuickBtn);
+        headerRow.setAlignment(Pos.CENTER_LEFT);
+
         HBox actions = new HBox(10, cancelBtn, deleteBtn, createSpacer(), saveBtn);
         actions.setAlignment(Pos.CENTER_RIGHT);
 
         card.getChildren().addAll(
-                new VBox(4, title, subtitle),
+                headerRow,
                 labeledControl("Marca", brandField),
                 modelBox,
                 labeledControl("Motorização", typeCombo),
@@ -1766,60 +2239,110 @@ public class MainPageController extends BaseController {
         showModalWithCard(modal, card);
     }
 
-    // ==================== GESTÃO VISUAL DE USUÁRIOS (ADMIN) & MODAIS MENORES ====================
-    private void renderUserAdminResultCard() {
-        if (userAdminResultContainer == null) return;
-        userAdminResultContainer.getChildren().clear();
+    // ==================== GESTÃO VISUAL DE USUÁRIOS (ADMIN — readusers) ====================
+    @FXML
+    public void carregarListaUsuariosAdmin() {
+        Stage stage = getMainStage();
+        String token = ConfigManager.getToken();
+        String sessionUsername = ConfigManager.getUsername();
+        if (!SessionUtils.ensureSession(stage, token, sessionUsername)) return;
 
-        if (loadedTargetUser == null || loadedTargetUser.username() == null) {
+        setButtonBusy(refreshUsersAdminBtn, true);
+        new Thread(() -> {
+            try {
+                Response response = SocketManager.sendRequest(User.readUsersRequest(token));
+
+                Platform.runLater(() -> {
+                    setButtonBusy(refreshUsersAdminBtn, false);
+                    if (stage == null || !stage.isShowing() || SessionUtils.handleExpiredSession(stage, response)) {
+                        return;
+                    }
+                    if (response.statusCode() != 200) {
+                        Toast.show(stage, response.message(), Toast.Type.ERROR);
+                        return;
+                    }
+                    try {
+                        List<ProfileResponseValidation.ProfileData> users = ProfileResponseValidation.readUsersList(response.data());
+                        adminUsersList.setAll(users);
+                        renderUsersAdminGrid();
+                    } catch (IllegalArgumentException e) {
+                        Toast.show(stage, e.getMessage(), Toast.Type.ERROR);
+                    }
+                });
+            } catch (ServerConnectionError e) {
+                Platform.runLater(() -> {
+                    setButtonBusy(refreshUsersAdminBtn, false);
+                    Toast.show(stage, e.getMessage(), Toast.Type.ERROR);
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> {
+                    setButtonBusy(refreshUsersAdminBtn, false);
+                    Toast.show(stage, "Erro inesperado ao listar usuários.", Toast.Type.ERROR);
+                });
+            }
+        }).start();
+    }
+
+    private void renderUsersAdminGrid() {
+        if (usersAdminFlowPane == null) return;
+        usersAdminFlowPane.getChildren().clear();
+
+        if (usersAdminSubtitleLabel != null) {
+            usersAdminSubtitleLabel.setText(adminUsersList.isEmpty()
+                    ? "Clique em 'Atualizar Lista' para consultar todas as contas cadastradas no servidor."
+                    : adminUsersList.size() + (adminUsersList.size() == 1 ? " conta cadastrada no servidor." : " contas cadastradas no servidor."));
+        }
+
+        if (adminUsersList.isEmpty()) {
             VBox emptyState = new VBox(8);
-            emptyState.setAlignment(Pos.CENTER);
-            emptyState.setPadding(new Insets(40));
-            Label title = new Label("Nenhum usuário selecionado");
+            emptyState.setPadding(new Insets(28));
+            Label title = new Label("Nenhuma conta carregada");
             title.getStyleClass().add("section-header-label");
-            Label sub = new Label("Pesquise um username na barra superior ou clique em '+ Novo Usuário / Admin' para cadastrar uma conta.");
+            Label sub = new Label("Use 'Atualizar Lista', pesquise por username ou clique em '+ Novo Usuário / Admin'.");
             sub.getStyleClass().add("card-subtitle");
             emptyState.getChildren().addAll(title, sub);
-            userAdminResultContainer.getChildren().add(emptyState);
+            usersAdminFlowPane.getChildren().add(emptyState);
             return;
         }
 
-        VBox userCard = new VBox(16);
-        userCard.setMaxWidth(480);
-        userCard.getStyleClass().add("auth-card");
+        for (ProfileResponseValidation.ProfileData u : adminUsersList) {
+            usersAdminFlowPane.getChildren().add(createUserAdminCard(u));
+        }
+    }
 
-        HBox headerRow = new HBox(10);
-        headerRow.setAlignment(Pos.CENTER_LEFT);
-        Label nameLabel = new Label(loadedTargetUser.name() != null ? loadedTargetUser.name() : "—");
-        nameLabel.getStyleClass().add("card-title");
-        Label rolePill = new Label(loadedTargetUser.role() != null ? loadedTargetUser.role().toUpperCase() : "USER");
-        rolePill.getStyleClass().add("role-badge");
-        headerRow.getChildren().addAll(nameLabel, createSpacer(), rolePill);
+    private VBox createUserAdminCard(ProfileResponseValidation.ProfileData targetUser) {
+        VBox card = new VBox(10);
+        card.setPrefWidth(250);
+        card.setMinWidth(230);
+        card.setMaxWidth(270);
+        card.getStyleClass().add("user-admin-tile");
+        card.setFocusTraversable(true);
 
-        Label usernameTag = new Label("@" + loadedTargetUser.username());
-        usernameTag.getStyleClass().add("session-user-pill");
+        HBox topRow = new HBox(8);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+        String roleText = targetUser.role() != null ? targetUser.role().toUpperCase(Locale.ROOT) : "USER";
+        Label usernamePill = new Label("@" + targetUser.username());
+        usernamePill.getStyleClass().add("session-user-pill");
+        Label rolePill = new Label(roleText);
+        rolePill.getStyleClass().add("admin".equalsIgnoreCase(targetUser.role()) ? "role-badge" : "spot-status-pill-occupied");
+        topRow.getChildren().addAll(usernamePill, createSpacer(), rolePill);
 
-        Button editNameBtn = new Button("Editar Nome");
-        editNameBtn.getStyleClass().add("primary-button");
-        editNameBtn.setOnAction(_ -> abrirModalEditarUsuarioAlvo(loadedTargetUser));
+        Label nameLbl = new Label(targetUser.name() != null ? targetUser.name() : "—");
+        nameLbl.getStyleClass().add("vehicle-brand-title");
+        nameLbl.setWrapText(true);
 
-        Button deleteUserBtn = new Button("Excluir Conta");
-        deleteUserBtn.getStyleClass().add("danger-button");
-        deleteUserBtn.setOnAction(_ -> {
-            Stage stage = getMainStage();
-            String target = loadedTargetUser.username();
-            NavigationUtils.openDeleteConfirmationModal(stage, target, deleteResponse -> {
-                loadedTargetUser = null;
-                renderUserAdminResultCard();
-                Toast.show(stage, deleteResponse.message(), Toast.Type.SUCCESS);
-            });
+        Label hintLbl = new Label("Clique para editar nome ou excluir");
+        hintLbl.getStyleClass().add("card-subtitle");
+
+        card.getChildren().addAll(topRow, nameLbl, hintLbl);
+        card.setOnMouseClicked(_ -> abrirModalGerenciarUsuarioAlvo(targetUser));
+        card.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ENTER || e.getCode() == KeyCode.SPACE) {
+                abrirModalGerenciarUsuarioAlvo(targetUser);
+                e.consume();
+            }
         });
-
-        HBox actions = new HBox(10, editNameBtn, deleteUserBtn);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-
-        userCard.getChildren().addAll(headerRow, usernameTag, new Separator(), actions);
-        userAdminResultContainer.getChildren().add(userCard);
+        return card;
     }
 
     @FXML
@@ -1849,12 +2372,9 @@ public class MainPageController extends BaseController {
                         return;
                     }
                     if (response.statusCode() == 200 && profileData != null && profileData.username() != null) {
-                        loadedTargetUser = profileData;
-                        renderUserAdminResultCard();
                         Toast.show(stage, response.message(), Toast.Type.SUCCESS);
+                        abrirModalGerenciarUsuarioAlvo(profileData);
                     } else {
-                        loadedTargetUser = null;
-                        renderUserAdminResultCard();
                         Toast.show(stage, response.message(), Toast.Type.ERROR);
                     }
                 });
@@ -1947,6 +2467,7 @@ public class MainPageController extends BaseController {
                         if (response.statusCode() == 201) {
                             modal.close();
                             Toast.show(owner, response.message(), Toast.Type.SUCCESS);
+                            carregarListaUsuariosAdmin();
                         } else {
                             Toast.show(modal, response.message(), Toast.Type.ERROR);
                         }
@@ -1987,29 +2508,40 @@ public class MainPageController extends BaseController {
         Platform.runLater(nameField::requestFocus);
     }
 
-    private void abrirModalEditarUsuarioAlvo(ProfileResponseValidation.ProfileData targetUser) {
+    private void abrirModalGerenciarUsuarioAlvo(ProfileResponseValidation.ProfileData targetUser) {
         if (targetUser == null || targetUser.username() == null) return;
         Stage owner = getMainStage();
         String token = ConfigManager.getToken();
         String sessionUsername = ConfigManager.getUsername();
         if (!SessionUtils.ensureSession(owner, token, sessionUsername)) return;
 
-        Stage modal = createStyledModal(owner, "Editar Nome — @" + targetUser.username(), 420);
+        Stage modal = createStyledModal(owner, "Gerenciar Conta — @" + targetUser.username(), 440);
         VBox card = new VBox(14);
         card.getStyleClass().add("auth-card");
 
-        Label title = new Label("Editar Usuário");
+        Label title = new Label("Gerenciar Usuário");
         title.getStyleClass().add("card-title");
-        Label subtitle = new Label("Conta: @" + targetUser.username() + " (" + (targetUser.role() != null ? targetUser.role() : "user") + ")");
+        Label subtitle = new Label("Conta: @" + targetUser.username() + " • Perfil: " + (targetUser.role() != null ? targetUser.role().toUpperCase(Locale.ROOT) : "USER"));
         subtitle.getStyleClass().add("card-subtitle");
 
         TextField nameField = new TextField(targetUser.name() != null ? targetUser.name() : "");
         nameField.setPromptText("Novo nome completo");
 
-        Button cancelBtn = new Button("Cancelar");
+        Button cancelBtn = new Button("Fechar");
         cancelBtn.getStyleClass().add("secondary-button");
         cancelBtn.setCancelButton(true);
         cancelBtn.setOnAction(_ -> modal.close());
+
+        Button deleteUserBtn = new Button("Excluir Conta");
+        deleteUserBtn.getStyleClass().add("danger-button");
+        deleteUserBtn.setOnAction(_ -> {
+            modal.close();
+            NavigationUtils.openDeleteConfirmationModal(owner, targetUser.username(), deleteResponse -> {
+                Toast.show(owner, deleteResponse.message(), Toast.Type.SUCCESS);
+                carregarListaUsuariosAdmin();
+                carregarVagas();
+            });
+        });
 
         Button saveBtn = new Button("Salvar Nome");
         saveBtn.getStyleClass().add("primary-button");
@@ -2036,8 +2568,7 @@ public class MainPageController extends BaseController {
                         if (response.statusCode() == 200) {
                             modal.close();
                             Toast.show(owner, response.message(), Toast.Type.SUCCESS);
-                            targetSearchUsernameField.setText(targetUser.username());
-                            buscarUsuarioAlvo();
+                            carregarListaUsuariosAdmin();
                         } else {
                             Toast.show(modal, response.message(), Toast.Type.ERROR);
                         }
@@ -2059,7 +2590,7 @@ public class MainPageController extends BaseController {
         saveBtn.setOnAction(_ -> saveAction.run());
         nameField.setOnAction(_ -> saveAction.run());
 
-        HBox actions = new HBox(10, cancelBtn, createSpacer(), saveBtn);
+        HBox actions = new HBox(10, cancelBtn, deleteUserBtn, createSpacer(), saveBtn);
         actions.setAlignment(Pos.CENTER_RIGHT);
 
         card.getChildren().addAll(

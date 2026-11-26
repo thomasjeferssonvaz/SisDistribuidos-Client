@@ -63,6 +63,12 @@ public record User(
         return new Request("getuser", data);
     }
 
+    public static Request readUsersRequest(String token) {
+        JsonObject data = new JsonObject();
+        data.addProperty("token", token);
+        return new Request("readusers", data);
+    }
+
     public static Request updateUserNameRequest(String token, String username, String name) {
         JsonObject data = new JsonObject();
         data.addProperty("token", token);

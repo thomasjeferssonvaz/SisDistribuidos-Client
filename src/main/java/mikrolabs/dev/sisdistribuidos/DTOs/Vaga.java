@@ -1,6 +1,5 @@
 package mikrolabs.dev.sisdistribuidos.DTOs;
 
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
 public record Vaga(
@@ -13,7 +12,21 @@ public record Vaga(
     public record Location(
             int floor,
             String spotName,
-            String status
+            String status,
+            String ticketId,
+            String entryTime
+    ) {
+        public Location(int floor, String spotName, String status) {
+            this(floor, spotName, status, null, null);
+        }
+    }
+
+    public record FloorAvailability(
+            int floor,
+            int totalSpots,
+            int availableSpots,
+            int availableEletrico,
+            int availableCombustao
     ) {}
 
     public static Request createVagaRequest(String token, String spotName, int floor, String type) {
@@ -31,14 +44,18 @@ public record Vaga(
         return new Request("getvagas", data);
     }
 
+    public static Request getAvailabilityRequest(String token) {
+        JsonObject data = new JsonObject();
+        data.addProperty("token", token);
+        return new Request("getavailability", data);
+    }
+
     public static Request updateVagaRequest(
             String token,
             String spotName,
             String newSpotName,
             Integer floor,
-            String status,
-            boolean includeLicensePlate,
-            String licensePlate
+            String status
     ) {
         JsonObject data = new JsonObject();
         data.addProperty("token", token);
@@ -52,28 +69,11 @@ public record Vaga(
         if (status != null) {
             data.addProperty("status", status);
         }
-        if (includeLicensePlate) {
-            if (licensePlate == null) {
-                data.add("licensePlate", JsonNull.INSTANCE);
-            } else {
-                data.addProperty("licensePlate", licensePlate);
-            }
-        }
         return new Request("updatevaga", data);
     }
 
     public static Request updateVagaAdminRequest(String token, String spotName, String newSpotName, Integer floor) {
-        return updateVagaRequest(token, spotName, newSpotName, floor, null, false, null);
-    }
-
-    public static Request updateVagaUserRequest(
-            String token,
-            String spotName,
-            String status,
-            boolean includeLicensePlate,
-            String licensePlate
-    ) {
-        return updateVagaRequest(token, spotName, null, null, status, includeLicensePlate, licensePlate);
+        return updateVagaRequest(token, spotName, newSpotName, floor, null);
     }
 
     public static Request deleteVagaRequest(String token, String spotName) {

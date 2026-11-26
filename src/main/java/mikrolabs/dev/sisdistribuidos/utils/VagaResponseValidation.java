@@ -42,6 +42,33 @@ public final class VagaResponseValidation {
         return new Vaga(spotName, floor, status, type, licensePlate);
     }
 
+    public static List<Vaga.FloorAvailability> readAvailability(JsonElement data) {
+        if (data == null || !data.isJsonArray()) {
+            throw new IllegalArgumentException("Resposta de disponibilidade inválida: esperado array JSON.");
+        }
+        JsonArray array = data.getAsJsonArray();
+        List<Vaga.FloorAvailability> list = new ArrayList<>(array.size());
+        for (JsonElement element : array) {
+            if (element == null || !element.isJsonObject()) {
+                throw new IllegalArgumentException("Item de disponibilidade inválido.");
+            }
+            JsonObject obj = element.getAsJsonObject();
+            int floor = readRequiredInt(obj.get("floor"), "floor");
+            int totalSpots = readNonNegativeInt(obj.get("totalSpots"), "totalSpots");
+            int availableSpots = readNonNegativeInt(obj.get("availableSpots"), "availableSpots");
+            int availableEletrico = readNonNegativeInt(obj.get("availableEletrico"), "availableEletrico");
+            int availableCombustao = readNonNegativeInt(obj.get("availableCombustao"), "availableCombustao");
+            list.add(new Vaga.FloorAvailability(
+                    floor,
+                    totalSpots,
+                    availableSpots,
+                    availableEletrico,
+                    availableCombustao
+            ));
+        }
+        return list;
+    }
+
     public static Vaga.Location readLocation(JsonElement data) {
         if (data == null || !data.isJsonObject()) {
             throw new IllegalArgumentException("Resposta de localização inválida.");
@@ -53,7 +80,9 @@ public final class VagaResponseValidation {
         if (!FieldValidation.validVagaStatus(status)) {
             throw new IllegalArgumentException("Status da localização inválido: " + status);
         }
-        return new Vaga.Location(floor, spotName, status);
+        String ticketId = readRequiredString(obj.get("ticketId"), "ticketId");
+        String entryTime = readRequiredString(obj.get("entryTime"), "entryTime");
+        return new Vaga.Location(floor, spotName, status, ticketId, entryTime);
     }
 
     private static String readRequiredString(JsonElement value, String field) {
@@ -86,5 +115,12 @@ public final class VagaResponseValidation {
             throw new IllegalArgumentException("Campo deve ser inteiro: " + field, e);
         }
     }
-}
 
+    private static int readNonNegativeInt(JsonElement value, String field) {
+        int parsed = readRequiredInt(value, field);
+        if (parsed < 0) {
+            throw new IllegalArgumentException("Contagem não pode ser negativa: " + field);
+        }
+        return parsed;
+    }
+}
